@@ -143,8 +143,18 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   fuente (sin ellos no hay estructura piel–núcleo real: el centro solo tiene la historia de la cortadura), el signo de las componentes según la normal en
   superficies, C_I y r del POLYFORT, la comparación con datos publicados y la salida a VTK. **Coste:** la orientación domina el llenado (tira de 60 nodos × 20
   celdas: de unos 5 s a unos 45 s con `max_strain` 0.2); en la carcasa de 11 183 nodos hará falta compilarla (jax) o reducir celdas antes de usarla.
+- **Fase 4a hecha (2026-11-18): el molde.** `Source/Physics/Mold.py`: conducción transitoria en un bloque (hex8/tet4/quad4/tri3, propiedades constantes) con el calor
+  de la cavidad en los nodos de una interfaz (`setInterface(caras)`), convección en las demás caras (`addConvection(caras, h, T_ext)`: canales de refrigeración y exterior),
+  Euler implícito con CG diagonal (o LU con `direct=True`), conservativo (`energy()`, `heat_in`, `heat_out`). `HeleShawFilling.setMold(mold)`: cada nodo de la cavidad toma
+  la temperatura de pared del nodo de interfaz más cercano (en vez de `T_mold`) y le entrega el flujo de la pared × el área en planta que cubre × su llenado, en cada paso
+  de temperatura (acople escalonado: la pared de un paso es la del inicio; estable mientras htc·dt sea pequeño frente a ρcp·dx/2 del molde); la cavidad es el medio espesor
+  de una pieza simétrica (una pared por columna; las pieles de una doble superficie, una pared cada una). `HeleShawFilling.cool(duracion, dt)`: el fundido en reposo se
+  enfría (las fibras no se mueven) y `cavity_energy()`. `Test/test_mold.py` (5). **Sin hacer:** el ciclo repetido hasta régimen (4b: llenado, empaque, enfriamiento,
+  expulsión y siguiente inyección con el molde que conserva su temperatura), los canales como elementos 1D con Dittus–Boelter y temperatura del refrigerante que sube (4c),
+  el mallado del bloque del molde con canales desde gmsh y la correspondencia con mallas que no coinciden (hoy el nodo más cercano), el criterio de expulsión, las dos
+  mitades del molde distintas en una pieza de plano medio, y el acople iterado si htc·dt crece.
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Empaque a través de la red, el cuaderno de la carcasa con `cold=True`, o la fase 3 (orientación de fibras); hechas la 0, la 1 y la 2 (canal caliente y frío).
+2. Ciclo del molde (4b) y canales (4c), empaque a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3 y 4a.

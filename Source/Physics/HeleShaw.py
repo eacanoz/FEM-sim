@@ -1040,8 +1040,10 @@ class HeleShawFilling:
         diagz = rc * h / dt
         diagz[:, 1:] += a; diagz[:, :-1] += a
         diagz[:, -1] += wall
+        mold = getattr(self, 'mold', None)
+        T_wall = th['T_mold'] if mold is None else mold['T_wall'][melt]           # the mold block: its surface temperature at each node
         rhs = rc * h / dt * self.T[melt]
-        rhs[:, -1] += wall * th['T_mold']
+        rhs[:, -1] += wall * T_wall
         if th['heating']:
             # the heat of each element goes to the melt it holds, sum_i w_ei f_i, so that it is all kept
             held = np.sum(w * self.fill_factor[conn], axis=1)
@@ -1071,7 +1073,80 @@ class HeleShawFilling:
             T_final = _tridiagonal(lower, diagz, upper, rhs + h * rho_L * (kin.crystallinity(tau_new) - X_conv) / dt)
             self.T[melt], self.tau[melt] = T_final, tau_new
             self._tau_rate = (self.tau - tau_start) / dt
+        if mold is not None:                                                           # what the walls gave to the mold in this step
+            q = wall * (self.T[melt][:, -1] - T_wall)                                   # W/m2 through the wall of each column
+            Q = np.zeros(n)
+            Q[melt] = q * mold['area'][melt] * np.minimum(self.fill_factor[melt], 1.0)
+            self._mold_advance(dt, Q)
         self._T_rate = (self.T - T_start) / dt
+
+    def setMold(self, mold, max_distance=None):
+
+        """Couples the walls of the cavity to a mold block (Source/Physics/Mold.py, a Mold with its interface set): the wall of each column of
+        the cavity is at the temperature of the nearest interface node of the mold, through the htc of setThermal (None: the column meets the
+        wall directly), and the heat that crosses it, times the plan area of the column, enters the mold there, in every temperature step
+        (staggered: the wall temperature of a step is that of the start of it, stable while htc dt is small against rho cp dx / 2 of the
+        mold). The cavity is the half gap of a symmetric part: one wall per column (the skins of a dual domain are one wall each), the mold
+        that of that side. Needs setThermal. max_distance: the largest distance of a node of the cavity to its interface node (default
+        twice the largest element edge). The wall temperature T_mold of setThermal is not used then."""
+
+        from scipy.spatial import cKDTree
+        if self.thermal is None:
+            raise ValueError("El molde necesita setThermal (la temperatura a lo ancho del espesor).")
+        if len(mold.interface_nodes) == 0:
+            raise ValueError("El molde necesita su interfaz: mold.setInterface(caras).")
+        d = self.xy.shape[1]
+        tree = cKDTree(mold.interface_xy[:, :d])
+        dist, near = tree.query(self.xy)
+        if max_distance is None:
+            X = self.xy[self.disc.conn]
+            max_distance = 2.0 * float(np.max(np.linalg.norm(X - np.roll(X, 1, axis=1), axis=2)))
+        if dist.max() > max_distance:
+            raise ValueError(f"Un nodo de la cavidad queda a {dist.max():.3g} m de la interfaz del molde (maximo {max_distance:.3g} m).")
+        area = _scatter_vector(self.disc, np.einsum('eg,gi->ei', self.disc.detJw, self.disc.N), self.disc.conn) / self.share
+        self.mold = dict(obj=mold, map=near, area=area, T_wall=mold.interface_temperature()[near].copy())
+        return self
+
+    def _mold_advance(self, dt, Q):
+        mold = self.mold
+        obj = mold['obj']
+        Tm = obj.step(dt, np.bincount(mold['map'], weights=Q, minlength=len(obj.interface_nodes)))
+        mold['T_wall'] = Tm[mold['map']]
+
+    def cavity_energy(self):
+
+        """Heat content of the half gaps [J, above 0 C]: sum of rho cp b dz T over the columns, times the plan area they cover (the balance with the
+        mold: its change is minus the heat that the mold received)."""
+
+        th = self.thermal
+        area = (self.mold['area'] if getattr(self, 'mold', None) is not None else
+                _scatter_vector(self.disc, np.einsum('eg,gi->ei', self.disc.detJw, self.disc.N), self.disc.conn) / self.share)
+        column = th['rhocp'] * th['b_node'] * (self.T @ th['dz'])
+        return float(np.sum(area * np.minimum(self.fill_factor, 1.0) * column))
+
+    def cool(self, duration, dt, progress=False):
+
+        """The melt at rest cools for `duration` s in steps of dt: the conduction across the gap to the wall (T_mold, or the mold block of
+        setMold, which cools or warms with it). The fibres do not move. The cavity must be full where it is to cool; self.time advances."""
+
+        th = self.thermal
+        if th is None:
+            raise ValueError("cool necesita setThermal.")
+        n, nel = len(self.xy), len(self.disc.conn)
+        nc = len(th['dz'])
+        self._step = (np.zeros((nel, self.disc.conn.shape[1], self.disc.conn.shape[1])), np.zeros(n), np.any(self.fill_factor[self.disc.conn] > 0, axis=1))
+        self._layers = (np.zeros((nel, nc)), np.zeros((nel, nc)), None)
+        guess, th['guess'] = th.get('guess'), None
+        try:
+            content = np.minimum(self.fill_factor, 1.0) * self.volume
+            t = 0.0
+            while t < duration - 1e-12 * duration:
+                h = min(dt, duration - t)
+                self._advance_temperature(h, content, content)
+                self.time += h
+                t += h
+        finally:
+            th['guess'] = guess
 
     # ----- the filling -----
 
