@@ -276,6 +276,7 @@ class HeleShawFilling:
         self.share = float(share)
         self.connectors, self.coupling = None, 0.0
         self.runners = None
+        self.fibers = None
         self.xy = self.disc.node_xy                                     # (x, y) of a planform, (x, y, z) of a surface in space
         self.fluidity = GapFluidity(viscosity, T, layers)
         gp = self.disc.x_gp
@@ -436,6 +437,98 @@ class HeleShawFilling:
                             b_node=self.volume / (2.0 * area), weights=weights)
         self.T = np.full((len(self.xy), len(edges) - 1), float(T_melt))
         return self
+
+    def setFibers(self, model, A0=None):
+
+        """Orientation of short fibres across the gap (needs setThermal: one tensor per cell of each node): `model` a
+        Source.Physics.FiberOrientation.FolgarTucker. The melt enters with the tensor A0 (default isotropic, I/3); the tensors ride with the
+        melt as the temperature does (same convection, per cell) and in each step they evolve in the shear of their cell: velocity
+        u = (flow direction) with du/dz = -gamma_dot across the half gap (z from the midplane to the wall), gamma_dot of the cell from the
+        kernel of the fluidity and the flow direction -grad p of the node; the stretching in the plane and the fountain flow are not in it.
+        On a surface in space the normal is that of the element (its sign, the mirror image, only changes the sign of the components
+        along the normal: the in-plane ones are not affected). Frozen cells do not move. Incompressible filling only: the compressible
+        filling and the packing leave the tensors as they were."""
+
+        from Source.Physics.FiberOrientation import to_voigt
+        if self.thermal is None:
+            raise ValueError("La orientacion de fibras necesita setThermal (un tensor por celda del espesor).")
+        A0 = np.eye(3) / 3.0 if A0 is None else np.asarray(A0, dtype=float)
+        a0 = to_voigt(A0)
+        nc = len(self.thermal['dz'])
+        self.fibers = dict(model=model, A_in=a0)
+        self.A6 = np.tile(a0, (len(self.xy), nc, 1))
+        return self
+
+    def orientation(self):
+
+        """The orientation tensors (n nodes, ncells, 3, 3), the cells from the midplane (0) to the wall."""
+
+        from Source.Physics.FiberOrientation import from_voigt
+        return from_voigt(self.A6)
+
+    def mean_orientation(self, weight='flow'):
+
+        """The orientation of each node averaged across the gap (n, 3, 3): weight 'thickness' (the cells by their share of it) or
+        'flow' (by their share of the flow rate of the last step, the fibres that the melt carries)."""
+
+        A = self.orientation()
+        if weight == 'thickness' or getattr(self, '_layers', None) is None:
+            share = np.broadcast_to(self.thermal['dz'], A.shape[:2])
+        else:
+            flow = self._layers[0]
+            conn, w = self.disc.conn, self.disc.detJw.sum(axis=1)
+            node = np.zeros((len(self.xy), flow.shape[1]))
+            np.add.at(node, conn.ravel(), np.repeat(flow * w[:, None], conn.shape[1], axis=0))
+            tot = node.sum(axis=1, keepdims=True)
+            share = np.where(tot > 0, node / np.where(tot > 0, tot, 1.0), self.thermal['dz'])
+        return np.einsum('nc,ncij->nij', share, A) / share.sum(axis=1)[:, None, None]
+
+    def _element_normals(self):
+        conn = self.disc.conn
+        nel = len(conn)
+        if self.xy.shape[1] < 3:
+            return np.tile([0.0, 0.0, 1.0], (nel, 1))
+        X = self.xy[conn[:, :3]]
+        nrm = np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])
+        return nrm / np.maximum(np.linalg.norm(nrm, axis=1), 1e-300)[:, None]
+
+    def _advance_orientation(self, dt, active, w):
+
+        """Folgar-Tucker over dt in the shear of each cell of each node, from the last pressure solve (self.p, the shear rates of the
+        kernel): only the cells that flow."""
+
+        from Source.Physics.FiberOrientation import from_voigt, to_voigt, velocity_gradient_shear
+        disc, conn, th = self.disc, self.disc.conn, self.thermal
+        n, nc = len(self.xy), len(th['dz'])
+        guess = th.get('guess')
+        if guess is None or dt <= 0:
+            return
+        gamma_e = guess.mean(axis=2) * active[:, None]                                    # (nel, nc)
+        gp = disc.gradient(self.p)
+        wg = disc.detJw
+        grad = np.einsum('eg,egd->ed', wg, gp) / wg.sum(axis=1)[:, None]
+        e_e = np.zeros((len(conn), 3))
+        e_e[:, :grad.shape[1]] = -grad / np.maximum(np.linalg.norm(grad, axis=1), 1e-300)[:, None]
+        n_e = self._element_normals()
+        wsum = np.zeros(n)
+        np.add.at(wsum, conn.ravel(), w.ravel())
+        gam = np.zeros((n, nc)); E = np.zeros((n, 3)); N = np.zeros((n, 3))
+        np.add.at(gam, conn.ravel(), (w[:, :, None] * gamma_e[:, None, :]).reshape(-1, nc))
+        np.add.at(E, conn.ravel(), (w[:, :, None] * e_e[:, None, :]).reshape(-1, 3))
+        np.add.at(N, conn.ravel(), (w[:, :, None] * n_e[:, None, :]).reshape(-1, 3))
+        ok = wsum > 0
+        gam[ok] /= wsum[ok, None]
+        E /= np.maximum(np.linalg.norm(E, axis=1), 1e-300)[:, None]
+        N /= np.maximum(np.linalg.norm(N, axis=1), 1e-300)[:, None]
+        moving = (gam > 0) & ok[:, None]
+        if self._freezes():                                                              # a cell frozen at the node does not move
+            moving &= ~self._frozen_cells(self.T, self.crystallinity())
+        if not np.any(moving):
+            return
+        ii, jj = np.nonzero(moving)
+        L = velocity_gradient_shear(E[ii], N[ii], -gam[ii, jj])
+        A = from_voigt(self.A6[ii, jj])
+        self.A6[ii, jj] = to_voigt(self.fibers['model'].advance(A, L, dt))
 
     def setDensity(self, density, ambient=1e5, compression_heating=True, crystallinity=False):
 
@@ -905,14 +998,27 @@ class HeleShawFilling:
         for X in mixer:
             A = A - X
         crystal = getattr(self, 'crystal', None)
-        if crystal is None:
-            self.T = _convection_solve(A, rhs).reshape(nc, n).T.copy()
-        else:                                                                       # the Nakamura time rides with the melt (fresh: 0)
+        fibers = getattr(self, 'fibers', None)
+        columns = [rhs]
+        tau_start = None
+        if crystal is not None:                                                     # the Nakamura time rides with the melt (fresh: 0)
             tau_start = self.tau.copy()
             old_tau = self.tau.T.ravel()
-            both = _convection_solve(A, np.column_stack([rhs, np.where(idle, old_tau, content * old_tau)]))
-            self.T = both[:, 0].reshape(nc, n).T.copy()
-            self.tau = np.maximum(both[:, 1].reshape(nc, n).T, 0.0)
+            columns.append(np.where(idle, old_tau, content * old_tau))
+        if fibers is not None:                                                      # the six components of the orientation tensor ride with it
+            for c in range(6):
+                old_c = self.A6[:, :, c].T.ravel()
+                columns.append(np.where(idle, old_c, content * old_c + gate * fibers['A_in'][c]))
+        solved = _convection_solve(A, np.column_stack(columns) if len(columns) > 1 else rhs)
+        solved = solved.reshape(n * nc, -1)
+        self.T = solved[:, 0].reshape(nc, n).T.copy()
+        col = 1
+        if crystal is not None:
+            self.tau = np.maximum(solved[:, col].reshape(nc, n).T, 0.0)
+            col += 1
+        if fibers is not None:
+            self.A6 = solved[:, col:col + 6].reshape(nc, n, 6).transpose(1, 0, 2).copy()
+            self._advance_orientation(dt, active, w)
         compression = None
         if p_old is not None and self.density is not None and self.density['heating']:
             # Dp/Dt per cell: the change at the node, and the pressure difference of the melt that arrives (u . grad p)

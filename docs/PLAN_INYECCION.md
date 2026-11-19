@@ -131,6 +131,18 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   lleva la temperatura de mezcla de la entrada (`_gate_T`). `Test/test_cold_runner.py` (7). **Sin hacer:** el empaque a través de la red, el
   elemento a medio llenar usa el volumen entero del tubo, secciones no circulares, pasos grandes frente al tiempo de residencia (el estado estacionario
   del esquema depende del paso: 1.4 % con τ/10 y 0.65 % con τ/20 en Graetz), el cuaderno de la carcasa todavía con el canal de diámetro fijo.
+- **Fase 3, núcleo hecho (2026-11-18): orientación de fibras.** `Source/Physics/FiberOrientation.py`: tensor A de segundo orden con Folgar–Tucker
+  (ξ = (r²−1)/(r²+1), C_I), cierres lineal, cuadrático e híbrido (f = 1 − 27 det A), `FolgarTucker.advance` (RK4 por subpasos de 0.02 de
+  deformación, por lotes sobre cualquier número de estados) y `velocity_gradient_shear` (cortadura en el espesor). `Test/test_fiber_orientation.py` (5).
+  **Acoplado al llenado (2026-11-18):** `HeleShawFilling.setFibers(model, A0)`: un tensor por celda del espesor y por nodo (seis componentes, `A6`), transportado
+  con la misma convección por celdas que la temperatura (columnas añadidas a `_convection_solve`; la entrada lleva A0) y, tras cada paso, Folgar–Tucker
+  con L = −γ̇ e nᵀ (γ̇ de la celda según el kernel de la fluidez, e = −∇p del nodo, n la normal del elemento; mitad del espesor desde el plano medio); las
+  celdas congeladas no se mueven. `orientation()` y `mean_orientation('thickness' | 'flow')`. `FolgarTucker.advance` elige los subpasos por estado (potencias de 2)
+  y A4 : D se calcula en forma cerrada. `Test/test_hele_shaw_fibers.py` (3): estado estacionario de la cortadura a 1e-4 frente a `solve_ivp`.
+  **Sin hacer:** el llenado compresible y el empaque (dejan los tensores como están), IBOF (coeficientes de la fuente), el estiramiento en el plano y el flujo de
+  fuente (sin ellos no hay estructura piel–núcleo real: el centro solo tiene la historia de la cortadura), el signo de las componentes según la normal en
+  superficies, C_I y r del POLYFORT, la comparación con datos publicados y la salida a VTK. **Coste:** la orientación domina el llenado (tira de 60 nodos × 20
+  celdas: de unos 5 s a unos 45 s con `max_strain` 0.2); en la carcasa de 11 183 nodos hará falta compilarla (jax) o reducir celdas antes de usarla.
 
 ## Primeros pasos de la nueva sesión
 

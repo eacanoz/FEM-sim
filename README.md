@@ -339,6 +339,8 @@ python Test/test_hele_shaw_batch.py      # Inyeccion fase 0: ensamblaje rapido, 
 python Test/test_dual_domain.py          # Inyeccion fase 1: STEP, pieles y espesor (placa, cuna, nervio), tira solida exacta, no isoterma = plano medio (6)
 python Test/test_runners.py              # Inyeccion fase 2: fluidez del tubo, frente del canal, cavidades simetricas, molde de familia = balance de caudales (6)
 python Test/test_cold_runner.py          # Inyeccion fase 2b: canal frio (T(r) en cada tubo): luz libre exacta, conduccion de Bessel, Graetz, adiabatico, = canal caliente, entrada congelada (7)
+python Test/test_fiber_orientation.py   # Inyeccion fase 3 (nucleo): Folgar-Tucker, cierres, contraccion cerrada, orbita de Jeffery, esfera exacta, elongacion (6)
+python Test/test_hele_shaw_fibers.py     # Inyeccion fase 3: fibras en el llenado por capas (estado estacionario de cortadura, perfil, capa congelada) (3)
 python Test/test_3d_turbulence.py        # 3D fase 5: distancia a la pared, canal SA/SST 3D = 2D y DNS, tangente, conducto cuadrado (4)
 python Test/test_3d_viscoelastic.py      # 3D fase 4: ecuacion de b en 3D, homogeneos frente a solve_ivp, tangente, 3D = 2D (tambien no isotermo, difusion, modos PTT), conducto, bloques (7)
 python Test/test_3d_polymer.py           # 3D fase 3: leyes, Cross-WLF + calor, compresible, deslizamiento (3D = 2D), tangente, dado ancho (7)
