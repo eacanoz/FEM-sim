@@ -162,8 +162,16 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   0.78 por ciclo: 26 ciclos; extrapolar o acoplar con un molde reducido), el empaque y la contracción dentro del ciclo con molde (`pack` no lleva todavía `setMold` probado), los
   canales de refrigeración con temperatura del refrigerante que sube (4c), el criterio de expulsión por rigidez (hoy temperatura), el ruido de 2 % en la presión de ciclo a ciclo
   (lotes del frente: `batch=0` lo quitaría a costa de tiempo).
+- **Fase 4c hecha (2026-11-18): canales de refrigeración.** `Source/Pre_processing/MoldMesh.py`: `block_with_channels(size, [(p0, p1, d), ...], element_size)` malla con gmsh
+  (OCC) un bloque menos cilindros con grupos `cavity` (cara superior z = 0), `channel_k` y `outer`. `Source/Physics/Cooling.py`: `Channel(points, d, flujo, T_in, coolant)` con
+  Nusselt de Gnielinski (o Dittus–Boelter; laminar 3.66 con mezcla hasta Re = 4000) y propiedades constantes del agua; por estaciones de cinco diámetros el refrigerante se
+  marcha con la exponencial exacta de un tramo con pared a T constante, el molde ve h_eff = h π d L / área de las caras (conserva la conductancia del tubo aunque la malla sea un
+  polígono) y la temperatura media T_eff = T_w − q/(h π d L), de modo que lo que da el molde es lo que toma el refrigerante. `Mold.addChannel(channel, caras)` itera refrigerante y
+  pared en cada paso (hasta 12 veces, 1e-7 °C). `Test/test_cooling.py` (5). **Sin hacer:** circuitos en paralelo y colectores (una `Channel` por circuito, sin reparto de caudal), propiedades
+  del agua con la temperatura, la pérdida de presión y la bomba, la validación de h con medidas (la correlación es de la literatura, no de este molde), canales que no son rectos con
+  codos (el eje es una poligonal pero la malla los hace con `block_with_channels` solo rectos), mallas del molde que no coinciden con la cavidad y el criterio de expulsión.
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Canales (4c), empaque dentro del ciclo, empaque a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4a y 4b.
+2. Empaque dentro del ciclo con molde, empaque a través de la red, alabeo (fase 5), el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3 y 4.

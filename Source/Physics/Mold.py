@@ -47,6 +47,9 @@ class Mold:
         self.heat_out = 0.0                                                # J taken away by the convection so far
         self.heat_open = 0.0                                               # J lost by the interface to the air while the mold is open
         self._lu = None
+        self.channels = []
+        self.coupling_iterations = 12                                      # coolant against wall, per step
+        self.coupling_tolerance = 1e-7                                     # C
 
     # ----- the boundaries -----
 
@@ -57,6 +60,17 @@ class Mold:
         facets = self.disc.facets(faces)
         self.Kr = self.Kr + _scatter_facets(ops.facet_mass(facets, float(h)), facets.nodes, self.n)
         self.b_r = self.b_r + self._scatter_vector(self.disc, ops.facet_source(facets, float(h) * float(T_ext)), facets.nodes)
+        self._lu = None
+        return self
+
+    def addChannel(self, channel, faces):
+
+        """A cooling circuit (Source/Physics/Cooling.py, a Channel) on the faces of its hole: the convection coefficient of the pipe and the coolant
+        temperature that warms along the channel, in every step. heat_out counts what the coolant takes."""
+
+        channel.bind(self, faces)
+        self.channels.append(channel)
+        self.Kr = self.Kr + channel.Kr
         self._lu = None
         return self
 
@@ -92,23 +106,40 @@ class Mold:
                 load[self.interface_nodes] = Q
             else:
                 load = np.asarray(Q, dtype=float).copy()
-        rhs = self.M @ self.T / dt + load + self.b_r
+        base = self.M @ self.T / dt + load + self.b_r
         A = self._matrix(dt)
         if extra is not None:                                                # convection on the interface (the mold open): (matrix, load)
             A = (A + extra[0]).tocsr()
-            rhs = rhs + extra[1]
+            base = base + extra[1]
         d = A.diagonal()
         if getattr(self, 'direct', False):
             key = round(dt, 14)
-            if self._lu is None or self._lu[0] != key:
-                self._lu = (key, spla.splu(A.tocsc()))
-            T = self._lu[1].solve(rhs)
+            tag = None if extra is None else id(extra[0])
+            if self._lu is None or self._lu[0] != key or self._lu[2] != tag:
+                self._lu = (key, spla.splu(A.tocsc()), tag)
+            solve = lambda rhs, x0: self._lu[1].solve(rhs)
         else:
-            T, info = spla.cg(A, rhs, x0=self.T, rtol=1e-13, atol=0.0, M=sp.diags(1.0 / d), maxiter=5000)
-            if info != 0:
-                T = spla.spsolve(A.tocsc(), rhs)
+            def solve(rhs, x0):
+                T, info = spla.cg(A, rhs, x0=x0, rtol=1e-13, atol=0.0, M=sp.diags(1.0 / d), maxiter=5000)
+                return T if info == 0 else spla.spsolve(A.tocsc(), rhs)
+
+        b_channels = np.zeros(self.n)
+        if not self.channels:
+            T = solve(base, self.T)
+        else:                                                                # the coolant warms with the wall: iterate the two until it stops changing
+            T = self.T
+            for iteration in range(self.coupling_iterations):
+                previous = [c.T_eff.copy() for c in self.channels]
+                b_channels = sum(c.update(T) for c in self.channels)
+                T = solve(base + b_channels, T)
+                for c in self.channels:                                    # the coolant for the new temperature, to compare
+                    c.march(c.W @ T)
+                if max(float(np.max(np.abs(c.T_eff - p))) for c, p in zip(self.channels, previous)) < self.coupling_tolerance:
+                    break
+            for c in self.channels:
+                c.heat += float(np.sum(c.q)) * dt
         self.heat_in += float(load.sum()) * dt
-        self.heat_out += float(np.sum(self.Kr @ T) - self.b_r.sum()) * dt
+        self.heat_out += float(np.sum(self.Kr @ T) - self.b_r.sum() - b_channels.sum()) * dt
         if extra is not None:
             self.heat_open += float(np.sum(extra[0] @ T) - extra[1].sum()) * dt
         self.T = T
