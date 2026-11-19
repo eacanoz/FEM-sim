@@ -170,8 +170,20 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   pared en cada paso (hasta 12 veces, 1e-7 °C). `Test/test_cooling.py` (5). **Sin hacer:** circuitos en paralelo y colectores (una `Channel` por circuito, sin reparto de caudal), propiedades
   del agua con la temperatura, la pérdida de presión y la bomba, la validación de h con medidas (la correlación es de la literatura, no de este molde), canales que no son rectos con
   codos (el eje es una poligonal pero la malla los hace con `block_with_channels` solo rectos), mallas del molde que no coinciden con la cavidad y el criterio de expulsión.
+- **Fase 5, primera parte hecha (2026-11-19): alabeo de una placa.** `Source/Physics/Elasticity.py`: elastostática lineal 3D (tet4, tet10, hex8, hex27) con rigidez 6×6 en notación
+  de Voigt (por elemento si cambia: la orientación de las fibras la cambia) y **deformación inicial** ε* (constante, por elemento, por nodo, por punto de Gauss o función de x, y, z);
+  condiciones de contorno por eliminación (`fix`, `fix_where`) o, en un cuerpo libre, sin los modos rígidos (multiplicadores de Lagrange: las cargas de una deformación inicial están
+  autoequilibradas); tensiones C(ε − ε*), energía y proyección a los nodos. `Source/Physics/Warpage.py`: `cool_columns` (el espesor entero con las dos caras a temperaturas distintas y
+  contacto propio), `shrinkage_strain` (la contracción isótropa del PVT de Tait entre T y T_amb a presión ambiente), `curvature` (la fórmula) y `PlateWarpage` (la placa como sólido hex27
+  con una capa por celda de la columna). Modelo: la pieza sale del molde con el perfil T(z) y se toma **sin tensión en ese estado** (las capas calientes relajadas); cada capa quiere
+  contraerse lo que dice el PVT entre su temperatura y la ambiente; lo que no pueden contraer a la vez curva la placa y deja tensiones. `Test/test_elasticity.py` (4) y
+  `Test/test_warpage.py` (4). **Sin hacer:** (1) la presión congelada del empaque y la historia de solidificación de cada capa dentro del molde (la tensión que acumula antes de
+  expulsar), que hoy no están; (2) la anisotropía por las fibras (Mori–Tanaka con el tensor de orientación: la prueba de la rigidez del compuesto unidireccional frente a Mori–Tanaka del
+  plan); (3) piezas que no son placas planas (la malla de volumen de una pieza CAD y la correspondencia de sus capas con las pieles de la doble superficie: la distancia a la piel da la
+  posición en el espesor) y la variación en el plano; (4) las dos mitades distintas dentro del ciclo con molde (hoy `cool_columns` toma las dos temperaturas de pared como dato); (5) la
+  comparación con alabeos medidos: sin ella esta fase no está validada para predecir, solo frente a soluciones exactas.
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Empaque dentro del ciclo con molde, empaque a través de la red, alabeo (fase 5), el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3 y 4.
+2. Fase 5 (continuar): fibras con Mori–Tanaka, piezas CAD, historia de solidificación; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.

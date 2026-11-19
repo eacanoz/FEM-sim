@@ -344,6 +344,8 @@ python Test/test_hele_shaw_fibers.py     # Inyeccion fase 3: fibras en el llenad
 python Test/test_mold.py               # Inyeccion fase 4a: molde (conduccion 3D con interfaz y conveccion), cavidad sobre el molde frente a 1D, balance de energia (5)
 python Test/test_cycle.py              # Inyeccion fase 4b: ciclo del molde (enfriamiento hasta expulsion, molde abierto, regimen periodico) frente a 1D, limites del molde (4)
 python Test/test_cooling.py            # Inyeccion fase 4c: canales de refrigeracion (Gnielinski, refrigerante que se calienta, bloque con orificios de gmsh, ciclos) (5)
+python Test/test_elasticity.py        # Inyeccion fase 5a: solido elastico 3D con deformacion inicial (parche, placa libre sin tension, placa sujeta, bimetal de Timoshenko) (4)
+python Test/test_warpage.py           # Inyeccion fase 5b: alabeo de una placa desde T(z) (enfriamiento de dos caras, contraccion PVT, curvatura frente a la formula, cadena completa) (4)
 python Test/test_3d_turbulence.py        # 3D fase 5: distancia a la pared, canal SA/SST 3D = 2D y DNS, tangente, conducto cuadrado (4)
 python Test/test_3d_viscoelastic.py      # 3D fase 4: ecuacion de b en 3D, homogeneos frente a solve_ivp, tangente, 3D = 2D (tambien no isotermo, difusion, modos PTT), conducto, bloques (7)
 python Test/test_3d_polymer.py           # 3D fase 3: leyes, Cross-WLF + calor, compresible, deslizamiento (3D = 2D), tangente, dado ancho (7)
