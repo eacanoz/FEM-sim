@@ -107,8 +107,7 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   `HeleShawFilling.addRunners`: una sola presión con la cavidad, Newton con la tangente de los tubos y búsqueda lineal, el frente corre por
   los canales y entra por las entradas. Validado: frente del canal a medio elemento de la presión exacta, cavidades simétricas iguales a
   5e-16, molde de familia a 0.6 % del balance de caudales y su desequilibrio al cambiar el diámetro de una rama; `Example_Family_Mold.py`
-  equilibra dos placas estrechando la rama de la pequeña (2.77 mm). `Test/test_runners.py` (6). **Sin hacer:** el canal frío (capa
-  congelada en el radio), el compresible y el empaque a través de la red (los rechaza), secciones no circulares.
+  equilibra dos placas estrechando la rama de la pequeña (2.77 mm). `Test/test_runners.py` (6). **Sin hacer:** el compresible y el empaque a través de la red (los rechaza), secciones no circulares (el canal frío está en la fase 2b, abajo).
 - **Prueba con una pieza real (2026-11-13): `Ejemplo_Llenado_Carcasa_Canal_Frio.ipynb`.** Carcasa de mando de ABS (60 × 150 × 12.5 mm, 22 040 mm³)
   con canal frío simple (bebedero de 6 mm × 40 mm y entrada de 3 mm × 1.5 mm), frente a la simulación `002` de Cadmould (entrada lateral, 16.35 cm³/s).
   El `.SLDPRT` no se lee: la geometría sale de la malla `*.cfe` de Cadmould (superficie cerrada con espesores; 22 740 triángulos), que se entrega a
@@ -122,8 +121,18 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   queda en 3e-5 y la tangente de los enlaces sí coincide con diferencias finitas): causa sin encontrar; presión suave, −2 % frente a acoplamiento 1; (2) escalón de
   presión de 4.8 MPa en 1.3 ms al 96 % del llenado, sin explicar, que Cadmould no tiene. Cada llenado tarda 15 a 25 min (11 183 nodos); la caché está
   en `resultados_vtk/`. **Sin hacer:** derivada de los enlaces en la tangente, `D3` en la viscosidad Hele-Shaw, STEP de la pieza, casos `001` y `006`.
+- **Fase 2b hecha en parte (2026-11-18): canal frío.** `addRunners(system, cold=True, T_wall, htc, cells, viscous_heating)`: cada tubo (tramos y entradas)
+  lleva T(r) en celdas (afinadas hacia la pared), enfriado por conducción a T_wall a través de htc, calentado por la disipación viscosa y arrastrado por
+  el flujo celda a celda (esquema ascendente implícito; primero la conducción y después el arrastre, así la entalpía de un tubo estacionario es
+  exacta). El caudal de cada celda sale del perfil de velocidad del tubo (`_tube_kernel`: S, dq/dG, flujos y calor por celda, jax); una celda
+  más fría que T_noflow no fluye y el tubo pasa por la luz que queda; un tubo congelado en todo su radio no conduce (si cierra la salida del
+  molde: tiro corto). En los nodos, cada celda de los tubos que salen recibe la mezcla celda a celda de los que llegan (tubos en serie del mismo
+  diámetro: el perfil pasa intacto; con caudales de celda distintos la entalpía no se conserva exactamente). El fundido que entra a la cavidad
+  lleva la temperatura de mezcla de la entrada (`_gate_T`). `Test/test_cold_runner.py` (7). **Sin hacer:** el empaque a través de la red, el
+  elemento a medio llenar usa el volumen entero del tubo, secciones no circulares, pasos grandes frente al tiempo de residencia (el estado estacionario
+  del esquema depende del paso: 1.4 % con τ/10 y 0.65 % con τ/20 en Graetz), el cuaderno de la carcasa todavía con el canal de diámetro fijo.
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Fase 2b (canal frío y empaque a través de la red) o fase 3 (orientación de fibras); hechas la 0, la 1 y la 2 con canal caliente.
+2. Empaque a través de la red, el cuaderno de la carcasa con `cold=True`, o la fase 3 (orientación de fibras); hechas la 0, la 1 y la 2 (canal caliente y frío).

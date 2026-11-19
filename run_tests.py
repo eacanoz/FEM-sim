@@ -60,6 +60,7 @@ SUITES = [
     "Test/test_hele_shaw_batch.py",
     "Test/test_dual_domain.py",
     "Test/test_runners.py",
+    "Test/test_cold_runner.py",
     "Test/test_flow_kernel.py",
     "Test/test_interface.py",
     "Test/test_monitoring.py",

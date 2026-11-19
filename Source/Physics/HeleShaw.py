@@ -56,7 +56,8 @@
 #
 # A feed system (addRunners, Source/Physics/Runners.py): sprue, runners and gates as circular tubes; one pressure for the cavity and the
 # network, Newton with the tangent of each tube and a line search; the network fills by the same control volumes and its melt reaches
-# the cavity through the gates at the injection temperature (a hot runner). Incompressible filling only (Test/test_runners.py).
+# the cavity through the gates at the injection temperature (a hot runner), or, with cold=True, with the temperature across the radius of
+# every tube (frozen layer, cooling, viscous heating: Runners.py). Incompressible filling only (Test/test_runners.py).
 # Linear elements (T3, Q4). SI units: gap [m], pressure [Pa], flow rate [m3/s]; temperature in the units of the viscosity law (°C).
 import time
 
@@ -294,11 +295,15 @@ class HeleShawFilling:
         self.thermal = None
         self.short_shot = None                                             # with temperature: when the flow froze before filling
 
-    def addRunners(self, system):
+    def addRunners(self, system, cold=False, T_wall=None, htc=None, cells=20, edges=None, viscous_heating=True):
 
         """Feeds the cavity through a network of runners and gates (Source/Physics/Runners.py, a RunnerSystem): the flow rate enters at its
-        inlet, the network fills first and the melt reaches the cavity nodes of its gates. Replaces addGate. The network is at the injection
-        temperature (T_melt of setThermal, called before this, or the fixed T): call setThermal first. Incompressible filling only."""
+        inlet, the network fills first and the melt reaches the cavity nodes of its gates. Replaces addGate. Call setThermal first (the
+        injection temperature T_melt is its, or the fixed T). Incompressible filling only.
+        cold=False: a hot runner, the melt of the network at T_melt. cold=True (needs setThermal): every tube has a temperature across its
+        radius in `cells` cells (refined towards the wall: `edges` of r / R on (0, 1)), wall at T_wall (default T_mold of setThermal)
+        through htc (default that of setThermal; None there: the wall at T_wall), density, heat capacity, conductivity and T_noflow of
+        setThermal: the cells colder than T_noflow freeze and the tube flows through the bore that is left."""
 
         from Source.Physics.Runners import TubeFluidity
         if self.gates:
@@ -309,8 +314,21 @@ class HeleShawFilling:
         if self.thermal is not None and not isinstance(law, ViscosityLaw):
             fn = law
             law = lambda g2: np.asarray(fn(g2, T), dtype=float)           # a callable eta(gamma_dot^2, T) at the injection temperature
-        system.bind(self.xy, TubeFluidity(law, T))
+        spec = None
+        if cold:
+            th = self.thermal
+            if th is None:
+                raise ValueError("El canal frio necesita setThermal (propiedades del fundido y temperatura del molde).")
+            law_T = (lambda g2, TT: self.law(g2, TT)) if isinstance(self.law, ViscosityLaw) else self.law
+            if edges is None:
+                x = np.linspace(0.0, 1.0, cells + 1)
+                edges = 1.0 - (1.0 - x) ** 2                                # refined towards the wall
+            spec = dict(law=law_T, T_melt=th['T_melt'], T_wall=th['T_mold'] if T_wall is None else float(T_wall),
+                        htc=th['htc'] if htc is None else float(htc), rho=th['rho'], rhocp=th['rhocp'], k=th['k'],
+                        T_noflow=th['T_noflow'], edges=np.asarray(edges, dtype=float), heating=bool(viscous_heating))
+        system.bind(self.xy, TubeFluidity(law, T), cold=spec)
         self.runners = system
+        self._gate_T = None
         return self
 
     @classmethod
@@ -881,7 +899,8 @@ class HeleShawFilling:
         old = self.T.T.ravel()
         idle = diag <= 0
         diag = np.where(idle, 1.0, diag)
-        rhs = np.where(idle, old, content * old + gate * th['T_melt'])
+        T_in = th['T_melt'] if getattr(self, '_gate_T', None) is None else np.tile(self._gate_T, nc)   # the melt of the gates (cold runner)
+        rhs = np.where(idle, old, content * old + gate * T_in)
         A = sp.diags(diag) - M
         for X in mixer:
             A = A - X
@@ -1317,7 +1336,14 @@ class HeleShawFilling:
         while t_end - self.time > 1e-12 * self.time and not np.all(self.fill_factor >= 1.0):   # t_end to round-off: no last step of 1e-13 s
             if switchover is not None and self.fill_factor @ self.volume >= switchover * self.volume.sum():
                 break
-            reaction, iterations = self.solve_pressure()
+            try:
+                reaction, iterations = self.solve_pressure()
+            except RuntimeError:
+                if self.thermal is not None and self.runners is not None and self.runners.cold is not None:
+                    self.short_shot = self.time                                  # a frozen gate or runner shuts the flow of the machine
+                    print(f"   tiro corto a t = {self.time:.4g} s: el canal o la entrada se congelo y cerro el paso", flush=True)
+                    break
+                raise
             p_in = float(self.runners.p[self.runners.inlet[0]]) if self.runners is not None else float(self.p[gate_nodes].mean())
             self.history.append((self.time, self.melt_volume(), p_in, iterations, int(np.sum(self.fill_factor >= 1.0))))
             receiving = reaction > 0
@@ -1341,6 +1367,9 @@ class HeleShawFilling:
                 done = fr > 1.0 - 1e-12
                 Rn.fill_factor[net] = np.where(done, 1.0, fr)
                 Rn.fill_time[np.flatnonzero(net)[done]] = self.time + dt
+            if self.runners is not None and self.runners.cold is not None and dt > 0:     # the cold runner: its temperature and its melt's
+                self.runners.advance_temperature(dt)
+                self._gate_T = self.runners.gate_temperature(len(self.xy), self.thermal['T_melt'])
             f_old = self.fill_factor.copy()
             f = self.fill_factor[receiving] + dt * reaction[receiving] / self.volume[receiving]
             idx = np.flatnonzero(receiving)
