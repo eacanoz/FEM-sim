@@ -68,6 +68,7 @@ SUITES = [
     "Test/test_cooling.py",
     "Test/test_elasticity.py",
     "Test/test_warpage.py",
+    "Test/test_micromechanics.py",
     "Test/test_flow_kernel.py",
     "Test/test_interface.py",
     "Test/test_monitoring.py",

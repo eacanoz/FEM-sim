@@ -82,6 +82,33 @@ def cool_columns(T, widths, rhocp, k, T_a, T_b, htc_a=None, htc_b=None, duration
     return T, t
 
 
+def mirror_orientation(A_half):
+
+    """The orientation tensors (..., ncells, 3, 3) of the whole thickness from those of a half gap (midplane first): the cells of the first face are the
+    reflection through the midplane of the others (the components along the normal z change sign)."""
+
+    A_half = np.asarray(A_half, dtype=float)
+    M = np.diag([1.0, 1.0, -1.0])
+    return np.concatenate([(M @ A_half @ M)[..., ::-1, :, :], A_half], axis=-3)
+
+
+def fiber_layers(A_full, eps_matrix, E_m, nu_m, E_f, nu_f, c, aspect, eps_fibre=0.0, closure=None):
+
+    """The stiffness (nl, 6, 6) and the eigenstrain (nl, 6) of each layer of a plate (to PlateWarpage.set_layers) from the orientation tensors of its
+    layers (nl, 3, 3), the strain of the matrix (nl,) (the PVT strain of its temperature), the properties of the matrix and of the fibre, the volume
+    fraction c and the aspect ratio of the fibres (Micromechanics.oriented_material with the hybrid closure unless another is given)."""
+
+    from Source.Physics.FiberOrientation import closure_hybrid
+    from Source.Physics.Micromechanics import oriented_material
+    closure = closure_hybrid if closure is None else closure
+    Cs, es = [], []
+    for A, em in zip(np.asarray(A_full), np.asarray(eps_matrix)):
+        C, e = oriented_material(E_m, nu_m, E_f, nu_f, c, aspect, float(em), eps_fibre, A, closure(A))
+        Cs.append(C)
+        es.append(e)
+    return np.array(Cs), np.array(es)
+
+
 def curvature(eps, widths):
 
     """The curvature k of a free plate with the isotropic eigenstrain eps (layers, from one face to the other) of the given widths:
@@ -135,6 +162,32 @@ class PlateWarpage:
         layer = np.clip(np.searchsorted(edges, zc) - 1, 0, len(eps) - 1)
         self.solid.set_eigenstrain(np.stack([eps[layer]] * 3 + [0 * eps[layer]] * 3, axis=1), at='element')
 
+    def _layer_of_elements(self):
+        zc = np.mean(self.solid.disc.node_xy[self.solid.disc.conn][:, :, 2], axis=1)
+        edges = -self.h / 2 + np.concatenate([[0.0], np.cumsum(self.widths)])
+        return np.clip(np.searchsorted(edges, zc) - 1, 0, len(self.widths) - 1)
+
+    def set_layers(self, C_layers, eps_layers):
+
+        """The stiffness (nl, 6, 6) and the eigenstrain (nl, 6, Voigt with engineering shears) of each layer, from the first face to the last: the plate of
+        a material with fibres whose orientation changes across the thickness (Micromechanics.oriented_material)."""
+
+        layer = self._layer_of_elements()
+        self.solid.set_stiffness(np.asarray(C_layers, dtype=float)[layer])
+        self.solid.set_eigenstrain(np.asarray(eps_layers, dtype=float)[layer], at='element')
+
+    def curvatures(self):
+
+        """(k_xx, k_yy, k_xy) of the solution, with w'' = -k: a quadratic fitted to the deflection of the first face, w = c + a x + b y - (k_xx x^2 +
+        k_yy y^2 + k_xy x y) / 2, so that the strain of the plate is e0 + k z."""
+
+        X = self.solid.disc.node_xy
+        face = np.abs(X[:, 2] + self.h / 2) < 1e-9
+        x, y, w = X[face, 0], X[face, 1], self.solid.u[face, 2]
+        M = np.column_stack([np.ones_like(x), x, y, x * x, y * y, x * y])
+        c = np.linalg.lstsq(M, w, rcond=None)[0]
+        return np.array([-2.0 * c[3], -2.0 * c[4], -c[5]])
+
     def solve(self):
         return self.solid.solve()
 
@@ -155,3 +208,27 @@ class PlateWarpage:
         corner = face & (np.abs(X[:, 0]) > self.Lx / 2 - 1e-9) & (np.abs(X[:, 1]) > self.Ly / 2 - 1e-9)
         centre = face & (np.abs(X[:, 0]) < 1e-9) & (np.abs(X[:, 1]) < 1e-9)
         return float(self.solid.u[corner, 2].mean() - self.solid.u[centre, 2].mean())
+
+
+def laminate_response(C_layers, eps_layers, widths):
+
+    """Classical laminate theory of the free plate: the in-plane strain e0 and the curvatures k (both (xx, yy, gamma_xy)) of the plate whose layers have the
+    stiffness C (nl, 6, 6) and the eigenstrain eps (nl, 6) (Voigt with engineering shears) of the given widths, from one face to the other. Each layer is
+    reduced to plane stress (sigma_zz = sigma_xz = sigma_yz = 0, so that only its in-plane eigenstrain counts); A, B, D from the reduced Q, and
+        [A B; B D] [e0; k] = [N*; M*],    N* = integral Q eps* dz,  M* = integral Q eps* z dz."""
+
+    p, o = [0, 1, 3], [2, 4, 5]
+    widths = np.asarray(widths, dtype=float)
+    z0 = np.cumsum(widths) - widths - 0.5 * widths.sum()
+    A, B, D = np.zeros((3, 3)), np.zeros((3, 3)), np.zeros((3, 3))
+    N, M = np.zeros(3), np.zeros(3)
+    for C, e, w, lo in zip(np.asarray(C_layers), np.asarray(eps_layers), widths, z0):
+        Q = C[np.ix_(p, p)] - C[np.ix_(p, o)] @ np.linalg.solve(C[np.ix_(o, o)], C[np.ix_(o, p)])
+        hi = lo + w
+        A += Q * (hi - lo)
+        B += Q * (hi ** 2 - lo ** 2) / 2
+        D += Q * (hi ** 3 - lo ** 3) / 3
+        N += Q @ e[p] * (hi - lo)
+        M += Q @ e[p] * (hi ** 2 - lo ** 2) / 2
+    sol = np.linalg.solve(np.block([[A, B], [B, D]]), np.concatenate([N, M]))
+    return sol[:3], sol[3:]

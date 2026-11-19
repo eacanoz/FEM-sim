@@ -101,6 +101,19 @@ class Elasticity:
             self._K = sp.csr_matrix((Ke.ravel(), (rows, cols)), shape=(3 * self.n, 3 * self.n))
         return self._K
 
+    def set_stiffness(self, C):
+
+        """Changes the stiffness: (6, 6) or (nel, 6, 6) (the matrix of the system is built again)."""
+
+        C = np.asarray(C, dtype=float)
+        if C.shape == (6, 6):
+            C = np.broadcast_to(C, (self.nel, 6, 6))
+        if C.shape != (self.nel, 6, 6):
+            raise ValueError("La rigidez debe ser (6, 6) o (nel, 6, 6).")
+        self.C = C
+        self._K = None
+        self.u = None
+
     # ----- the eigenstrain -----
 
     def set_eigenstrain(self, eps, at='auto'):

@@ -182,8 +182,17 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   plan); (3) piezas que no son placas planas (la malla de volumen de una pieza CAD y la correspondencia de sus capas con las pieles de la doble superficie: la distancia a la piel da la
   posición en el espesor) y la variación en el plano; (4) las dos mitades distintas dentro del ciclo con molde (hoy `cool_columns` toma las dos temperaturas de pared como dato); (5) la
   comparación con alabeos medidos: sin ella esta fase no está validada para predecir, solo frente a soluciones exactas.
+- **Fase 5c hecha (2026-11-19): fibras anisótropas en el alabeo.** `Source/Physics/Micromechanics.py`: tensor de Eshelby del esferoide (Tandon–Weng; esfera, cilindro y
+  disco), Mori–Tanaka de Benveniste para el compuesto unidireccional (axis 1, isotropía transversal: `mori_tanaka_ud`, `engineering_constants`), **promedio de orientación** de Advani y Tucker
+  con A y A4 (`orientation_average`; con el cierre híbrido de `FiberOrientation`), contracción del compuesto unidireccional por Rosen–Hashin (`shrinkage_ud`) y `oriented_material`: la rigidez
+  del promedio y la deformación inicial tal que su tensión es el promedio de las tensiones térmicas de las orientaciones. `Warpage.mirror_orientation` (los tensores de la otra mitad del espesor,
+  reflejados), `fiber_layers` (rigidez y deformación inicial por capa), `PlateWarpage.set_layers` y `curvatures`, `laminate_response` (teoría clásica de laminados con las capas reducidas a
+  tensión plana). `Elasticity.set_stiffness`. `Test/test_micromechanics.py` (6). **Sin hacer:** (1) el PVT del archivo del POLYFORT es el del compuesto, no el de la matriz: usarlo como deformación
+  de la matriz sobreestima la contracción (hace falta el PVT de la matriz y su fracción de fibra, o descontar la parte de la fibra); (2) cierre de la orientación más fino que el híbrido (IBOF) y
+  la orientación real del llenado en lugar de la cortadura sintética de la prueba; (3) fibras con distribución de longitudes; (4) las piezas que no son placas y la correspondencia con las pieles;
+  (5) la comparación con medidas: la contracción anisótropa tiene el sentido correcto (menos en la dirección del flujo) pero no está calibrada.
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Fase 5 (continuar): fibras con Mori–Tanaka, piezas CAD, historia de solidificación; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.
+2. Fase 5 (continuar): piezas CAD (malla de volumen y correspondencia con las pieles), historia de solidificación, PVT de la matriz; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.
