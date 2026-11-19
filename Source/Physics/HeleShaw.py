@@ -1124,10 +1124,11 @@ class HeleShawFilling:
         column = th['rhocp'] * th['b_node'] * (self.T @ th['dz'])
         return float(np.sum(area * np.minimum(self.fill_factor, 1.0) * column))
 
-    def cool(self, duration, dt, progress=False):
+    def cool(self, duration, dt, until=None):
 
         """The melt at rest cools for `duration` s in steps of dt: the conduction across the gap to the wall (T_mold, or the mold block of
-        setMold, which cools or warms with it). The fibres do not move. The cavity must be full where it is to cool; self.time advances."""
+        setMold, which cools or warms with it). The fibres do not move. The cavity must be full where it is to cool; self.time advances.
+        until(filling): checked after each step, the cooling stops when it returns True. Returns the time cooled [s]."""
 
         th = self.thermal
         if th is None:
@@ -1145,8 +1146,11 @@ class HeleShawFilling:
                 self._advance_temperature(h, content, content)
                 self.time += h
                 t += h
+                if until is not None and until(self):
+                    break
         finally:
             th['guess'] = guess
+        return t
 
     # ----- the filling -----
 

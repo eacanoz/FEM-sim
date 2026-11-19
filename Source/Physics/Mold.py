@@ -45,6 +45,7 @@ class Mold:
         self.time = 0.0
         self.heat_in = 0.0                                                 # J given by the interface so far
         self.heat_out = 0.0                                                # J taken away by the convection so far
+        self.heat_open = 0.0                                               # J lost by the interface to the air while the mold is open
         self._lu = None
 
     # ----- the boundaries -----
@@ -65,6 +66,8 @@ class Mold:
         interface_xy (their coordinates), and interface_area (the area of the faces that each one carries)."""
 
         facets = self.disc.facets(faces)
+        self._facets = facets
+        self._open = None
         self.interface_nodes = np.unique(facets.nodes.ravel())
         self.interface_xy = np.asarray(self.mesh.coords)[self.interface_nodes]
         area = self._scatter_vector(self.disc, ops.facet_source(facets, 1.0), facets.nodes)
@@ -76,7 +79,7 @@ class Mold:
     def _matrix(self, dt):
         return (self.M / dt + self.K + self.Kr).tocsr()
 
-    def step(self, dt, Q=None, interface=True):
+    def step(self, dt, Q=None, interface=True, extra=None):
 
         """Advances the temperature over dt with the power Q [W] at the interface nodes (an array over interface_nodes, or over all the
         nodes with interface=False; None: no heat from the cavity). Backward Euler. Returns the temperature of the interface nodes."""
@@ -91,6 +94,9 @@ class Mold:
                 load = np.asarray(Q, dtype=float).copy()
         rhs = self.M @ self.T / dt + load + self.b_r
         A = self._matrix(dt)
+        if extra is not None:                                                # convection on the interface (the mold open): (matrix, load)
+            A = (A + extra[0]).tocsr()
+            rhs = rhs + extra[1]
         d = A.diagonal()
         if getattr(self, 'direct', False):
             key = round(dt, 14)
@@ -103,9 +109,27 @@ class Mold:
                 T = spla.spsolve(A.tocsc(), rhs)
         self.heat_in += float(load.sum()) * dt
         self.heat_out += float(np.sum(self.Kr @ T) - self.b_r.sum()) * dt
+        if extra is not None:
+            self.heat_open += float(np.sum(extra[0] @ T) - extra[1].sum()) * dt
         self.T = T
         self.time += dt
         return T[self.interface_nodes]
+
+    def rest(self, duration, dt, h=15.0, T_air=25.0):
+
+        """The mold open (the part ejected, the cavity empty): `duration` s in steps of at most dt with convection h to the air at T_air on the
+        interface faces besides the others; what the interface loses is heat_open."""
+
+        if self._open is None or self._open[0] != (h, T_air):
+            f = self._facets
+            Kx = _scatter_facets(ops.facet_mass(f, float(h)), f.nodes, self.n)
+            bx = self._scatter_vector(self.disc, ops.facet_source(f, float(h) * float(T_air)), f.nodes)
+            self._open = ((h, T_air), Kx, bx)
+        t = 0.0
+        while t < duration * (1.0 - 1e-12):
+            d = min(dt, duration - t)
+            self.step(d, None, extra=(self._open[1], self._open[2]))
+            t += d
 
     def energy(self):
 

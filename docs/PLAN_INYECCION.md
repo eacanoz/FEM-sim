@@ -153,8 +153,17 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   expulsión y siguiente inyección con el molde que conserva su temperatura), los canales como elementos 1D con Dittus–Boelter y temperatura del refrigerante que sube (4c),
   el mallado del bloque del molde con canales desde gmsh y la correspondencia con mallas que no coinciden (hoy el nodo más cercano), el criterio de expulsión, las dos
   mitades del molde distintas en una pieza de plano medio, y el acople iterado si htc·dt crece.
+- **Fase 4b hecha (2026-11-18): el ciclo.** `Source/Physics/Cycle.py`: `MoldCycle(build, mold, T_eject, t_open, ...)`; `build()` da una cavidad nueva y configurada en cada ciclo (la
+  función del usuario: malla, espesor, `setThermal`, entradas o canales, fibras), el ciclo le pone el molde (`setMold`) y hace llenado (`fill_options`) → `after_fill(filling)`
+  (empaque, por ejemplo) → enfriamiento en pasos de `dt_cool` hasta el criterio de expulsión (`'core'`: mayor temperatura del centro de los nodos llenos; `'mean'`; o una función) o
+  `t_cool_max` → molde abierto `Mold.rest(t_open, dt_open, h_air, T_air)` (la interfaz pierde calor al aire; `heat_open`). `run(max_cycles, tol)` repite hasta que el molde al
+  inicio del ciclo cambia menos de `tol` °C respecto del anterior; cada ciclo informa tiempos, calor del fundido, de los canales y del aire (el cambio de energía del molde es
+  la diferencia), presión máxima, temperatura de la superficie al inicio y la deriva. `Test/test_cycle.py` (4). **Sin hacer:** acelerar el régimen (el modo lento decae a
+  0.78 por ciclo: 26 ciclos; extrapolar o acoplar con un molde reducido), el empaque y la contracción dentro del ciclo con molde (`pack` no lleva todavía `setMold` probado), los
+  canales de refrigeración con temperatura del refrigerante que sube (4c), el criterio de expulsión por rigidez (hoy temperatura), el ruido de 2 % en la presión de ciclo a ciclo
+  (lotes del frente: `batch=0` lo quitaría a costa de tiempo).
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Ciclo del molde (4b) y canales (4c), empaque a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3 y 4a.
+2. Canales (4c), empaque dentro del ciclo, empaque a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4a y 4b.
