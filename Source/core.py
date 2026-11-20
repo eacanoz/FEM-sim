@@ -371,7 +371,10 @@ class Model(object):
 
         from Source.Post_processing.Plot import Post
 
-        return Post(self)
+        if getattr(self, '_post', None) is None:
+            self._post = Post(self)
+
+        return self._post
 
     def postProcess(self):
 

@@ -6,6 +6,7 @@
     result.field('u', step=-1)        # (nodes,) array; a vector field gives its magnitude (component=None keeps the vector)
     result.field('u', component=0)    # one component
     result.value_range('T')           # (min, max) over every step: a fixed color scale for an animation
+    result.series('T')                # (nodes, n_steps)
     result.dimension                  # 1, 2 or 3: number of coordinates of the nodes
 
 Everything is read-only and no copy of the solution is made.
@@ -16,12 +17,17 @@ import numpy as np
 
 class Result:
 
+    def __new__(cls, source):
+
+        return source if isinstance(source, Result) else super().__new__(cls)           # a Result is not wrapped again: it keeps its caches
+
     def __init__(self, source):
 
         if isinstance(source, Result):
-            source = source.source
+            return
 
         self.source = source
+        self._cache = {}
         self._filling = False
 
         if hasattr(source, 'sol') and hasattr(source, 'mesh'):
@@ -132,6 +138,32 @@ class Result:
             return np.linalg.norm(values, axis=1)
 
         return values[:, int(component)]
+
+    def series(self, name, component='magnitude'):
+
+        """(nodes, n_steps) array of a field over every step (a single column in a steady solution)."""
+
+        return np.stack([self.field(name, i, component) for i in range(self.n_steps)], axis=1)
+
+    @property
+    def discretization(self):
+
+        """Discretization of the mesh (quadrature data for integrals and boundary facets), built on first use and kept."""
+
+        from Source.Simulation.Discretization import Discretization
+
+        return self.cached('discretization', lambda: Discretization(self.mesh, axisymmetric=self.axisymmetric))
+
+    def cached(self, name, build):
+
+        """Something that depends only on the mesh (quadrature data, point locator), built once and rebuilt if the mesh changes."""
+
+        key = id(self.mesh.coords)
+        entry = self._cache.get(name)
+        if entry is None or entry[0] != key:
+            entry = self._cache[name] = (key, build())
+
+        return entry[1]
 
     def is_vector(self, name):
         return self.raw(name, 0).ndim == 2

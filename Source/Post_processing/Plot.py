@@ -15,6 +15,7 @@ interactive, so it is safe in scripts without a screen (MPLBACKEND=Agg) and in n
 
 import numpy as np
 
+from Source.Post_processing import Analysis
 from Source.Post_processing.Result import Result
 
 _LABELS = {'T': 'T [°C]', 'p': 'p [Pa]', 'fill_time': 'tiempo de llenado [s]', 'fill_factor': 'fill factor'}
@@ -150,23 +151,115 @@ def _plot_3d(result, name, step, save, show, view_options, cmap, title, componen
     return Viewer.show(result.source, name, step=step, screenshot=save, off_screen=off_screen, cmap=cmap, title=title, **view_options)
 
 
+def plot_line(source, field, p0, p1, n=101, step=None, component='magnitude', ax=None, show=None, save=None, title=None):
+
+    """Profile of a field along the segment p0-p1 (one curve per step if step is a list). Returns the Figure."""
+
+    from Source.Post_processing import Analysis
+
+    result = Result(source)
+    plt = _pyplot()
+    figure, ax = (ax.figure, ax) if ax is not None else plt.subplots()
+
+    steps = list(step) if isinstance(step, (list, tuple, np.ndarray)) else [step]
+    for one in steps:
+        s, values = Analysis.line(result, field, p0, p1, n, one, component)
+        time = result.time_of(one)
+        ax.plot(s, values, label=None if time is None else f"t = {time:.4g}")
+
+    ax.set_xlabel("distancia [m]")
+    ax.set_ylabel(_label(field, component))
+    ax.grid(alpha=0.3)
+    if len(steps) > 1:
+        ax.legend()
+    if title:
+        ax.set_title(title)
+
+    _finish(figure, show, save)
+
+    return figure
+
+
+def plot_history(source, field, points, component='magnitude', ax=None, show=None, save=None, title=None):
+
+    """Evolution in time of a field at one point or at several (a list of coordinates, one curve each). Returns the Figure."""
+
+    from Source.Post_processing import Analysis
+
+    result = Result(source)
+    plt = _pyplot()
+    figure, ax = (ax.figure, ax) if ax is not None else plt.subplots()
+
+    points = np.atleast_2d(points)
+    for point in points:
+        t, values = Analysis.history(result, field, point, component)
+        ax.plot(t, values, marker='o' if len(t) == 1 else None, label=str(tuple(float(c) for c in point)))
+
+    ax.set_xlabel("tiempo [s]")
+    ax.set_ylabel(_label(field, component))
+    ax.grid(alpha=0.3)
+    if len(points) > 1:
+        ax.legend()
+    if title:
+        ax.set_title(title)
+
+    _finish(figure, show, save)
+
+    return figure
+
+
 class Post:
 
     """What `model.post` gives: the post-processing of a solved model with the model already bound."""
 
     def __init__(self, source):
         self._source = source
+        self._result = None
 
     @property
     def result(self):
-        return Result(self._source)
+
+        if self._result is None or getattr(self._source, 'sol', self._result._arrays) is not self._result._arrays:   # first use, or re-solved
+            self._result = Result(self._source)                # raises if the model has no solution yet
+
+        return self._result
 
     @property
     def fields(self):
         return self.result.fields
 
     def plot(self, field=None, **options):
-        return plot(self._source, field, **options)
+        return plot(self.result, field, **options)
+
+    def plot_line(self, field, p0, p1, **options):
+        return plot_line(self.result, field, p0, p1, **options)
+
+    def plot_history(self, field, points, **options):
+        return plot_history(self.result, field, points, **options)
+
+    def sample(self, field, points, **options):
+        return Analysis.sample(self.result, field, points, **options)
+
+    def line(self, field, p0, p1, n=101, **options):
+        return Analysis.line(self.result, field, p0, p1, n, **options)
+
+    def history(self, field, point, **options):
+        return Analysis.history(self.result, field, point, **options)
+
+    def measure(self, region=None):
+        return Analysis.measure(self.result, region)
+
+    def integrate(self, field, region=None, **options):
+        return Analysis.integrate(self.result, field, region, **options)
+
+    def average(self, field, region=None, **options):
+        return Analysis.average(self.result, field, region, **options)
+
+    def boundary_integral(self, field, boundary=None, **options):
+        return Analysis.boundary_integral(self.result, field, boundary, **options)
+
+    def flux(self, field, boundary=None, **options):
+        return Analysis.flux(self.result, field, boundary, **options)
 
     def summary(self, step=None, print_table=True):
 
