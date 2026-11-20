@@ -45,6 +45,7 @@ SUITES = [
     "Test/test_fitting.py",
     "Test/test_viscoelastic_thermal.py",
     "Test/test_free_surface.py",
+    "Test/test_free_surface_3d.py",
     "Test/test_compressible.py",
     "Test/test_hele_shaw.py",
     "Test/test_hele_shaw_thermal.py",

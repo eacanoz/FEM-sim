@@ -80,7 +80,7 @@ Buscar además, al empezar, cada `dim == 2`, `[:, 0]`/`[:, 1]` con significado d
 | 5. Turbulencia | SA/SST en 3D, distancia a la pared | canal 3D periódico o conducto frente a los resultados 2D del código y a datos publicados (tomar los valores de las fuentes, no de memoria) |
 | 6. Llenado 3D (opcional) | dos fases (conjunto de nivel o VOF) con Navier–Stokes, o 2.5D mejorado (Hele-Shaw con espesores variables y uniones de placas) | decidir antes de empezar: es el bloque más grande; en 2D ya se vio que el frente con conjunto de nivel y un salto de viscosidad de 10⁴ no fue fiable en Hele-Shaw |
 
-Fuera de alcance salvo decisión: superficie libre 3D, alabeo (necesita mecánica de sólidos: una física nueva, aunque el núcleo
+Fuera de alcance salvo decisión: alabeo (necesita mecánica de sólidos: una física nueva, aunque el núcleo
 lo permite), paralelismo MPI.
 
 ## Cómo implementarlo con eficacia
