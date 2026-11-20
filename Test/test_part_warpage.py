@@ -297,6 +297,35 @@ def test_box_with_two_halves():
     assert e_eq < 1e-9 and abs(t_eq - t_ref) < 1e-9 and walls(inner) > walls(outer) + 20.0 and disp['different'] > disp['equal']
 
 
+def test_free_plate_shrinks_as_the_composite_pvt():
+
+    """The plate of a STEP at 130 C all through, the fibres random, cooled free to 25 C with the PVT of the filled grade as that of the composite (pvt_is = 'composite', c from
+    the 30 % by weight of glass): the solid shrinks as the law measures (its length by the cube root of the volume ratio, to 1e-9: u = eps x with no stress), and read as
+    the matrix PVT (the former way) it would shrink by the share a of the matrix that the composite keeps (about 0.7): the shrinkage that was missing."""
+
+    from Source.Physics.Micromechanics import isotropic_shrinkage_coefficients
+    from Source.Physics.Warpage import fibre_volume_fraction
+    dual, mesh, pw = plate_case()
+    pvt = material.from_file('POLYFORT_FPP30GFC_K1079').pvt
+    nc = 10
+    edges = np.linspace(0.0, 1.0, nc + 1)
+    T = np.full((len(dual.xyz), nc), 130.0)
+    c = fibre_volume_fraction(pvt, 0.30)
+    X = pw.solid.disc.node_xy
+    out = {}
+    for mode in ('composite', 'matrix'):
+        pw.set_material(T, edges, pvt, EM, NUM, EF, NUF, c=c, aspect=20.0, T_room=25.0, pvt_is=mode, fibre_alpha=5e-6)
+        u = pw.solve()
+        length = X[:, 0].max() - X[:, 0].min()
+        out[mode] = ((u[X[:, 0] > X[:, 0].max() - 1e-9, 0].mean() - u[X[:, 0] < X[:, 0].min() + 1e-9, 0].mean()) / length,
+                     np.max(np.abs(pw.solid.stress())) / (EM * 0.01))
+    eps_law = float(shrinkage_strain(pvt, 130.0))
+    a, b = isotropic_shrinkage_coefficients(EM, NUM, EF, NUF, c, 20.0)
+    note(f"law {eps_law * 100:.4f} %; as composite {out['composite'][0] * 100:.4f} % (stress {out['composite'][1]:.1e}); as matrix {out['matrix'][0] * 100:.4f} % "
+         f"({out['matrix'][0] / eps_law:.3f} of the law, a = {a:.3f})")
+    assert abs(out['composite'][0] / eps_law - 1.0) < 1e-9 and out['composite'][1] < 1e-8 and abs(out['matrix'][0] / eps_law - (a + b * 5e-6 * (25 - 130) / eps_law)) < 1e-6
+
+
 if __name__ == "__main__":
     tests = [(name, fn) for name, fn in sorted(globals().items()) if name.startswith("test_") and callable(fn)]
     failed = []

@@ -165,16 +165,30 @@ class PartWarpage:
 
     # ----- the material -----
 
-    def set_material(self, T_cells, edges, pvt, E_m, nu_m, E_f=72e9, nu_f=0.22, c=0.0, aspect=20.0, A_cells=None, T_room=25.0, eps_fibre=0.0):
+    def set_material(self, T_cells, edges, pvt, E_m, nu_m, E_f=72e9, nu_f=0.22, c=0.0, aspect=20.0, A_cells=None, T_room=25.0, eps_fibre=0.0,
+                     pvt_is='matrix', fibre_alpha=None):
 
-        """The stiffness and the eigenstrain of every cell from its temperature (the PVT strain of the matrix between T and T_room) and the orientation
-        tensors A_cells (n, ncells, 3, 3) (None: random fibres), the volume fraction c of fibres of aspect ratio `aspect` (c = 0: the matrix alone), sampled at
-        the Gauss points of the solid."""
+        """The stiffness and the eigenstrain of every cell from its temperature and the orientation tensors A_cells (n, ncells, 3, 3) (None: random fibres), the volume
+        fraction c of fibres of aspect ratio `aspect` (c = 0: the matrix alone), sampled at the Gauss points of the solid. The strain of the fibre is eps_fibre, or
+        fibre_alpha (T_room - T) if the expansion coefficient of the fibre is given (glass: 5e-6 1/K).
+        pvt_is = 'matrix': the PVT law is that of the matrix, whose strain between T and T_room is the isotropic eigenstrain of the matrix.
+        pvt_is = 'composite': the law is that of the filled grade (as the material files of the library are): the strain of the matrix is the one that gives the composite with
+        random fibres, by this same model (Mori-Tanaka and the Rosen-Hashin shrinkage), the contraction that the law measures, eps_m = (eps_c - b eps_f) / a
+        (Micromechanics.isotropic_shrinkage_coefficients); fibres that lie along a direction then contract less along it and more across it than the law says."""
 
+        from Source.Physics.Micromechanics import isotropic_shrinkage_coefficients
         T_cells = np.asarray(T_cells, dtype=float)
-        eps_m = shrinkage_strain(pvt, T_cells, T_room)
+        eps_f = (fibre_alpha * (T_room - T_cells)) if fibre_alpha is not None else eps_fibre
+        eps_law = shrinkage_strain(pvt, T_cells, T_room)
+        if pvt_is == 'composite':
+            a, b = isotropic_shrinkage_coefficients(E_m, nu_m, E_f, nu_f, c, aspect)
+            eps_m = (eps_law - b * eps_f) / a
+        elif pvt_is == 'matrix':
+            eps_m = eps_law
+        else:
+            raise ValueError("pvt_is: 'matrix' o 'composite'.")
         A = np.broadcast_to(np.eye(3) / 3.0, T_cells.shape + (3, 3)) if A_cells is None else np.asarray(A_cells, dtype=float)
-        C, e = oriented_materials(E_m, nu_m, E_f, nu_f, c, aspect, eps_m, eps_fibre, A)
+        C, e = oriented_materials(E_m, nu_m, E_f, nu_f, c, aspect, eps_m, eps_f, A)
         self.solid.set_stiffness(self.sample(C, edges))
         self.solid.set_eigenstrain(self.sample(e, edges), at='gauss')
         return self

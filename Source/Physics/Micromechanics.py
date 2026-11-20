@@ -217,3 +217,15 @@ def oriented_materials(E_m, nu_m, E_f, nu_f, c, aspect, eps_m, eps_f, A, closure
     rhs = beta[..., _PI, _PJ] * _SQ
     e = np.linalg.solve(M, rhs[..., None])[..., 0] * _SQ                              # Mandel to engineering shears: gamma = sqrt(2) e_M
     return to_voigt(C_bar), e
+
+
+def isotropic_shrinkage_coefficients(E_m, nu_m, E_f, nu_f, c, aspect, closure=None):
+
+    """(a, b) such that the material with randomly oriented fibres (A = I/3) has the isotropic eigenstrain a eps_m + b eps_f, with eps_m and eps_f the isotropic strains of the
+    matrix and of the fibre (the eigenstrain is linear in them): a is the share of the contraction of the matrix that the composite keeps (about 0.7 for glass in
+    polypropylene), b that of the fibre. Used to find the strain of the matrix that reproduces a measured composite."""
+
+    A = np.eye(3) / 3.0
+    _, e1 = oriented_materials(E_m, nu_m, E_f, nu_f, c, aspect, 1.0, 0.0, A, closure)
+    _, e2 = oriented_materials(E_m, nu_m, E_f, nu_f, c, aspect, 0.0, 1.0, A, closure)
+    return float(e1[0]), float(e2[0])

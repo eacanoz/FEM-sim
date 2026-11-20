@@ -208,8 +208,16 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   temperaturas distintas (la cavidad sigue simétrica: la asimetría entra solo en el enfriamiento posterior al llenado; en el molde cerrado, con `setMold` de dos mitades, haría falta enfriar cada
   piel con su molde); (2) la historia de solidificación y la presión del empaque; (3) el PVT de la matriz; (4) la comparación con medidas; (5) mitades que cambian de lado dentro de una misma pared (esquinas y raíces de
   nervios sin enlace se toman como pared de dos mitades iguales).
+- **Fase 5f hecha (2026-11-19): el PVT de la matriz.** La ley PVT del archivo del POLYFORT es la del grado con 30 % de vidrio, no la de la matriz (con la regla aditiva de volúmenes específicos su
+  matriz saldría a 913 kg/m³ de densidad: la del polipropileno). `PartWarpage.set_material(..., pvt_is='composite', fibre_alpha=5e-6)` toma la ley como la del compuesto y busca la deformación de la
+  matriz que, por el mismo modelo con fibras al azar, da la contracción medida: `Micromechanics.isotropic_shrinkage_coefficients` da (a, b) (la deformación inicial isótropa es a eps_m + b eps_f) y
+  eps_m = (eps_c − b eps_f)/a; así una pieza con fibras al azar se contrae exactamente lo que dice la ley (1e-9, sin tensión) y la orientada, menos a lo largo del flujo y más a lo ancho.
+  `Warpage.fibre_volume_fraction` da la fracción de volumen (0.133) de la de masa. Con la ley leída como matriz (`pvt_is='matrix'`, el modo anterior) la pieza se contraía solo un 72 % de lo medido.
+  **Sin hacer:** (1) la rigidez de la matriz (1.5 GPa, constante con la temperatura) y la relación de aspecto efectiva son supuestos: a depende de ellas (a = 0.70) y con ella el valor de la matriz
+  inferido; (2) una ley PVT de la matriz sola, si se mide, entra con `pvt_is='matrix'`; (3) la contracción de la fibra por el vidrio es el coeficiente supuesto de 5e-6 1/K; (4) la comparación con medidas de
+  contracción en la dirección del flujo y transversal, que es la que calibraría `a`, `r` y `C_I`.
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Fase 5 (continuar): llenado y empaque con las dos mitades distintas, historia de solidificación, PVT de la matriz, validación con datos medidos; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.
+2. Fase 5 (continuar): llenado y empaque con las dos mitades distintas, historia de solidificación, validación con datos medidos (contracción longitudinal y transversal); empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.

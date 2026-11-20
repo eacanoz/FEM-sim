@@ -6,9 +6,10 @@ cold runner with a glass-fibre grade, cooled to the ejection and freed to cool t
 2. Cooling of the columns of every node, mirrored across the midplane, with both faces at the mold temperature until the hottest core is at the ejection
    temperature (PartWarpage.cool_to_ejection): the thin walls end colder than the thick ones.
 3. The solid of the same STEP in tetrahedra (tet10), with in every point the stiffness and the shrinkage of its layer: Mori-Tanaka and the orientation average
-   of the fibres of the cell, and the PVT strain of the polymer between its temperature and 25 C (the PVT of the file is that of the filled grade, not of the
-   matrix: the contraction is overestimated).
-4. The free body: displacements (warpage), and the same with isotropic material for comparison.
+   of the fibres of the cell. The PVT of the file is that of the filled grade (30 % of glass by weight: 13.3 % by volume), so the strain of the matrix is the one that, by
+   this model with random fibres, gives the contraction that the law measures (pvt_is = 'composite'; the glass contracts by 5e-6 1/K): the part with random fibres
+   shrinks as the law says and the oriented one less along the flow and more across it.
+4. The free body: displacements (warpage), and the same with random fibres for comparison.
 5. The two halves of the mold at different temperatures (cavity half at 40 C, core half at 80 C): the two skins of every wall are paired and the column of the whole
    thickness cools between its two faces (PartWarpage.cool_paired). Writes Warpage_Box_STEP.vtu (the volume mesh with the displacement,
    its von Mises stress and the deformed shape for ParaView).
@@ -31,6 +32,7 @@ from Source.Physics.HeleShaw import HeleShawFilling
 from Source.Physics.FiberOrientation import FolgarTucker
 from Source.Physics.Runners import RunnerSystem
 from Source.Physics.PartWarpage import PartWarpage, cool_to_ejection, volume_mesh_from_step
+from Source.Physics.Warpage import fibre_volume_fraction
 from Source.Physics.Elasticity import von_mises
 from Source.Post_processing.VTK import write_vtu
 
@@ -42,9 +44,11 @@ RIB_Y, RIB_X0, RIB_X1, RIB_H = 28.0, 20.0, 70.0, 10.0
 H_BASE, H_WALL, H_RIB = 2.0, 1.5, 1.0
 T_MELT, T_MOLD, HTC, T_EJECT, T_ROOM = 230.0, 50.0, 5000.0, 130.0, 25.0
 FILL_TIME = 0.6
-E_M, NU_M, E_F, NU_F, FIBER_VOLUME = 1.5e9, 0.40, 72e9, 0.22, 0.13        # PP and glass (30 % by weight); illustrative
+E_M, NU_M, E_F, NU_F, ALPHA_F = 1.5e9, 0.40, 72e9, 0.22, 5e-6              # PP and glass; illustrative (E_M is not fitted)
+GLASS_MASS_FRACTION = 0.30
 
 mat = material.from_file('POLYFORT_FPP30GFC_K1079')
+FIBER_VOLUME = fibre_volume_fraction(mat.pvt, GLASS_MASS_FRACTION)                          # 0.133 from the PVT of the filled grade
 T_NOFLOW = mat.pvt.b['b5'] - 273.15
 
 # the solid
@@ -93,8 +97,8 @@ print(f"cooled {t_cool:.1f} s to a core of {T_EJECT:.0f} C: the coldest core {T_
 part.locate()
 print(f"volume mesh: {mesh.getNoN()} nodes, {mesh.getNoE()} tetrahedra ({time.perf_counter() - t0:.0f} s)", flush=True)
 results = {}
-for name, c, A in (('with fibres', FIBER_VOLUME, fill.orientation()), ('isotropic', 0.0, None)):
-    part.set_material(T_eject_cols, edges, mat.pvt, E_M, NU_M, E_F, NU_F, c=c, aspect=20.0, A_cells=A, T_room=T_ROOM)
+for name, c, A in (('with fibres', FIBER_VOLUME, fill.orientation()), ('random fibres', FIBER_VOLUME, None)):
+    part.set_material(T_eject_cols, edges, mat.pvt, E_M, NU_M, E_F, NU_F, c=c, aspect=20.0, A_cells=A, T_room=T_ROOM, pvt_is='composite', fibre_alpha=ALPHA_F)
     t0 = time.perf_counter()
     u = part.solve().copy()
     X = part.solid.disc.node_xy
@@ -112,7 +116,7 @@ for name, c, A in (('with fibres', FIBER_VOLUME, fill.orientation()), ('isotropi
 centre = dual.xyz.mean(axis=0)
 T_face = part.face_temperatures(lambda X, N: np.where(np.sum(N * (X - centre), axis=1) < 0.0, 80.0, 40.0))       # the normals point out of the part: inner skins look at the core
 T_halves, t_halves = part.cool_paired(fill.T, edges, h_node, mat.rho * mat.Cp, mat.k, T_face, T_EJECT, htc=HTC)
-part.set_material(T_halves, edges, mat.pvt, E_M, NU_M, E_F, NU_F, c=FIBER_VOLUME, aspect=20.0, A_cells=fill.orientation(), T_room=T_ROOM)
+part.set_material(T_halves, edges, mat.pvt, E_M, NU_M, E_F, NU_F, c=FIBER_VOLUME, aspect=20.0, A_cells=fill.orientation(), T_room=T_ROOM, pvt_is='composite', fibre_alpha=ALPHA_F)
 u_halves = part.solve().copy()
 sigma_halves = part.solid.nodal(von_mises(part.solid.stress()))
 base = np.abs(part.solid.disc.node_xy[:, 2] + H_BASE / 2 * 1e-3) < 1e-6
@@ -123,6 +127,6 @@ print(f"halves at 40 / 80 C: cooled {t_halves:.1f} s; largest displacement {np.l
       f"von Mises up to {sigma_halves.max() / 1e6:.1f} MPa", flush=True)
 
 u, sigma = results['with fibres']
-write_vtu(os.path.join(OUT, "Warpage_Box_STEP.vtu"), mesh, {'displacement': u, 'von_mises': sigma, 'displacement_isotropic': results['isotropic'][0],
+write_vtu(os.path.join(OUT, "Warpage_Box_STEP.vtu"), mesh, {'displacement': u, 'von_mises': sigma, 'displacement_random_fibres': results['random fibres'][0],
                                                             'displacement_halves_40_80': u_halves, 'von_mises_halves_40_80': sigma_halves}, binary=True)
 print("wrote Warpage_Box_STEP.vtu")

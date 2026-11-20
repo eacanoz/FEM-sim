@@ -26,6 +26,15 @@ def shrinkage_strain(pvt, T, T_room=25.0, ambient=1e5):
     return (v_room / v) ** (1.0 / 3.0) - 1.0
 
 
+def fibre_volume_fraction(pvt, mass_fraction, fibre_density=2550.0, T=25.0, ambient=1e5):
+
+    """The volume fraction of fibre of a composite that has the mass fraction w of it (30 % of glass: 0.30) at temperature T: w v_f / v_c, the specific volume of the fibre
+    1 / rho_f and that of the composite (its Tait PVT law) at ambient pressure."""
+
+    v_c = float(pvt.specific_volume(ambient, float(T)))
+    return float(mass_fraction) / float(fibre_density) / v_c
+
+
 def full_widths(edges_half, thickness):
 
     """Widths (m) of the cells across the whole thickness of a wall from the cells of a half gap: `edges_half` on (0, 1) (0 the midplane, 1 the

@@ -16,12 +16,12 @@ import numpy as np
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from Source.Physics.FiberOrientation import closure_hybrid
-from Source.Physics.Micromechanics import (engineering_constants, eshelby_spheroid, isotropic4, mori_tanaka_ud, orientation_average, oriented_material,
+from Source.Physics.Micromechanics import (isotropic_shrinkage_coefficients, oriented_materials, engineering_constants, eshelby_spheroid, isotropic4, mori_tanaka_ud, orientation_average, oriented_material,
                                            rotate4, shrinkage_ud, to_voigt)
 from Source.Material import material
 from Source.Physics.FiberOrientation import FolgarTucker, velocity_gradient_shear
 from Source.Physics.Warpage import (PlateWarpage, cool_columns, fiber_layers, full_widths, laminate_response, mirror, mirror_orientation,
-                                    shrinkage_strain)
+                                    shrinkage_strain, fibre_volume_fraction)
 
 START = time.perf_counter()
 EM, NUM, EF, NUF = 1.5e9, 0.40, 72e9, 0.22                      # polypropylene and glass
@@ -249,6 +249,32 @@ def test_whole_chain_with_fibres():
     assert equal_f[2][0] > equal_f[2][1] and abs(equal_i[2][0] - equal_i[2][1]) < 1e-12              # the flow direction contracts less
     hot_f, hot_i = results[(40.0, 80.0, 'fibres')], results[(40.0, 80.0, 'isotropic')]
     assert np.all(np.abs(hot_f[0][:2]) > 0) and np.max(np.abs(hot_f[0] - hot_i[0])) > 0.01 * np.max(np.abs(hot_i[0]))
+
+
+def test_matrix_strain_from_the_composite_pvt():
+
+    """The PVT law of the library is that of the filled grade (POLYFORT: 30 % of glass by weight): the strain of the matrix that, by this model with random fibres,
+    gives the contraction that the law measures (eps_m = (eps_c - b eps_f) / a) reproduces it to round-off at every temperature (a + b = 1, a = share of the matrix that the
+    composite keeps); the matrix contracts more than the composite (the glass does not), the volume fraction from the mass fraction is that of a polypropylene of 913 kg/m3,
+    and with the fibres aligned the composite contracts less along them and more across them than the law says."""
+
+    pvt = material.from_file('POLYFORT_FPP30GFC_K1079').pvt
+    c = fibre_volume_fraction(pvt, 0.30)
+    a, b = isotropic_shrinkage_coefficients(EM, NUM, EF, NUF, c, 20.0)
+    T = np.array([40.0, 80.0, 130.0, 180.0, 230.0])
+    eps_c = shrinkage_strain(pvt, T)
+    eps_f = 5e-6 * (25.0 - T)
+    eps_m = (eps_c - b * eps_f) / a
+    A = np.broadcast_to(np.eye(3) / 3, (len(T), 3, 3))
+    _, e_iso = oriented_materials(EM, NUM, EF, NUF, c, 20.0, eps_m, eps_f, A)
+    err = np.max(np.abs(e_iso[:, :3] - eps_c[:, None])) / np.max(np.abs(eps_c))
+    rho_m = 1.0 / ((float(pvt.specific_volume(1e5, 25.0)) - 0.30 / 2550.0) / 0.70)
+    Aal = np.broadcast_to(np.diag([0.9, 0.07, 0.03]), (len(T), 3, 3))
+    _, e_al = oriented_materials(EM, NUM, EF, NUF, c, 20.0, eps_m, eps_f, Aal)
+    note(f"c = {c:.4f}; a = {a:.4f}, b = {b:.4f}; composite {eps_c[-1] * 100:.2f} %, matrix {eps_m[-1] * 100:.2f} % at 230 C (volume {100 * (1 - (1 + eps_m[-1]) ** 3):.1f} % against "
+         f"{100 * (1 - (1 + eps_c[-1]) ** 3):.1f} %); random fibres reproduce the law to {err:.1e}; matrix density {rho_m:.0f} kg/m3; aligned fibres: along {e_al[-1, 0] * 100:.2f} %, across {e_al[-1, 1] * 100:.2f} %")
+    assert abs(a + b - 1.0) < 1e-12 and err < 1e-12 and np.all(np.abs(eps_m) > np.abs(eps_c)) and 0.12 < c < 0.15 and 880 < rho_m < 940
+    assert np.all(np.abs(e_al[:, 0]) < np.abs(eps_c)) and np.all(np.abs(e_al[:, 1]) > np.abs(eps_c))
 
 
 if __name__ == "__main__":
