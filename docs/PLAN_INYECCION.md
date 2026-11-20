@@ -200,8 +200,16 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   temperaturas distintas en una pieza (necesita emparejar las dos pieles de cada pared: hoy cada piel se enfría con las dos caras a la misma temperatura); (2) la historia de solidificación dentro
   del molde y la presión congelada del empaque; (3) el PVT de la matriz en vez del del compuesto; (4) la correspondencia en las esquinas y uniones en T (hay un 2 % de puntos a más de medio espesor
   de una piel, tomados como plano medio); (5) la comparación con alabeos medidos, sin la cual no hay predicción validada; (6) las tensiones residuales de la cavidad (el cuerpo parte sin tensión en el estado caliente).
+- **Fase 5e hecha (2026-11-19): dos mitades del molde distintas.** `PartWarpage.face_temperatures(caras)` (un diccionario {cara del dominio dual: T}, o una función de los puntos y las normales
+  salientes de los nodos: el lado del molde sale de la geometría), `opposite()` (el punto de la piel de enfrente de cada nodo por los enlaces del dominio dual; sin enlace, el nodo es su propio opuesto),
+  `node_normals()` y `cool_paired(...)`: la columna del espesor entero de un nodo es la de su opuesta (invertida, con su temperatura de cara en el primer extremo) seguida de la propia (con la suya en
+  el otro), se enfría hasta que el núcleo más caliente baja a la temperatura de expulsión y cada piel se queda con su mitad. Con las dos mitades iguales da exactamente `cool_to_ejection`.
+  `cool_columns` admite una temperatura de cara por columna. `Test/test_part_warpage.py` (7) y el ejemplo de la caja con mitades a 40 y 80 °C. **Sin hacer:** (1) el llenado y el empaque con las dos mitades a
+  temperaturas distintas (la cavidad sigue simétrica: la asimetría entra solo en el enfriamiento posterior al llenado; en el molde cerrado, con `setMold` de dos mitades, haría falta enfriar cada
+  piel con su molde); (2) la historia de solidificación y la presión del empaque; (3) el PVT de la matriz; (4) la comparación con medidas; (5) mitades que cambian de lado dentro de una misma pared (esquinas y raíces de
+  nervios sin enlace se toman como pared de dos mitades iguales).
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Fase 5 (continuar): dos caras del molde distintas en una pieza, historia de solidificación, PVT de la matriz, validación con datos medidos; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.
+2. Fase 5 (continuar): llenado y empaque con las dos mitades distintas, historia de solidificación, PVT de la matriz, validación con datos medidos; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.

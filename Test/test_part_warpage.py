@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from Source.Material import material
 from Source.Pre_processing.DualDomain import DualDomain
 from Source.Physics.PartWarpage import PartWarpage, closest_on_triangles, cool_to_ejection, volume_mesh_from_step
-from Source.Physics.Warpage import curvature, full_widths, shrinkage_strain
+from Source.Physics.Warpage import cool_columns, curvature, full_widths, mirror, shrinkage_strain
 
 START = time.perf_counter()
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resultados_vtk")
@@ -189,6 +189,112 @@ def test_thin_walls_cool_faster():
     thin, thick = h < 1.2e-3, h > 1.9e-3
     note(f"cooling {t:.1f} s; core temperature {core[thick].mean():.0f} C in the base (2 mm), {core[~thin & ~thick].mean():.0f} C in the walls (1.5 mm), {core[thin].mean():.0f} C in the rib (1 mm)")
     assert core.max() <= 130.0 + 1e-9 and core[thin].mean() < core[~thin & ~thick].mean() < core[thick].mean() and core[thin].mean() < 80.0
+
+
+def plate_case():
+    if 'plate' not in _CASE:
+        path = write_step("placa_test.step", plate)
+        dual = DualDomain.from_step(path, size=3.5, curvature=0, scale=1e-3)
+        mesh = volume_mesh_from_step(path, 1.5)
+        _CASE['plate'] = (dual, mesh, PartWarpage(dual, mesh).locate())
+    return _CASE['plate']
+
+
+COOL = dict(rhocp=970.0 * 2000.0, k=0.22, T_eject=130.0, htc=5000.0, dt=0.05)
+
+
+def test_paired_cooling_of_a_plate():
+
+    """The plate of a STEP, melt at 230 C, the bottom half of the mold at 40 C and the top one at 80 C (from the normals of the skins): every linked node ends with
+    the half of the column of the whole thickness cooled between the two temperatures (one column with cool_columns: 1e-9; the nodes of the top skin have the 80 C wall,
+    those of the bottom one the 40 C one)."""
+
+    dual, mesh, pw = plate_case()
+    nc = 10
+    edges = 1.0 - (1.0 - np.linspace(0.0, 1.0, nc + 1)) ** 1.6
+    h = pw.node_thickness()
+    faces = lambda X, N: np.where(N[:, 2] > 0, 80.0, 40.0)
+    T_face = pw.face_temperatures(faces)
+    T0 = np.full((len(h), nc), 230.0)
+    T, t = pw.cool_paired(T0, edges, h, T_eject=COOL['T_eject'], rhocp=COOL['rhocp'], k=COOL['k'], T_face=T_face, htc=COOL['htc'], dt=COOL['dt'])
+    widths = full_widths(edges, 2e-3)
+    stop = lambda c: float(np.max(c[:, nc - 1:nc + 1])) <= COOL['T_eject']
+    ref_top, t_ref = cool_columns(mirror(T0[:1]), widths, COOL['rhocp'], COOL['k'], 40.0, 80.0, htc_a=COOL['htc'], htc_b=COOL['htc'], dt=COOL['dt'], until=stop)
+    ref_bottom, _ = cool_columns(mirror(T0[:1]), widths, COOL['rhocp'], COOL['k'], 80.0, 40.0, htc_a=COOL['htc'], htc_b=COOL['htc'], dt=COOL['dt'], duration=t_ref)
+    linked = np.zeros(len(h), dtype=bool)
+    linked[dual.link_source] = True
+    top, bottom = linked & (T_face == 80.0), linked & (T_face == 40.0)
+    e_top = np.max(np.abs(T[top] - ref_top[0, nc:]))
+    e_bottom = np.max(np.abs(T[bottom] - ref_bottom[0, nc:]))
+    note(f"{int(top.sum())} nodes of the top skin and {int(bottom.sum())} of the bottom one linked ({int((~linked).sum())} without a link); cooling {t:.2f} s (one column {t_ref:.2f} s); "
+         f"differences {e_top:.1e} and {e_bottom:.1e} C; walls at {T[top][0, -1]:.0f} and {T[bottom][0, -1]:.0f} C, cores at {T[top][0, 0]:.0f} and {T[bottom][0, 0]:.0f} C")
+    assert abs(t - t_ref) < 1e-9 and e_top < 1e-9 and e_bottom < 1e-9 and top.sum() > 100 and bottom.sum() > 100
+
+
+def test_plate_warpage_with_two_mold_halves():
+
+    """The plate with the halves of the mold at 40 and 80 C, cooled and freed: the curvature of the solid against the formula of the profile of the whole thickness
+    that the columns give (3 %), and with both halves at 60 C the plate stays flat (the curvature under 1e-2 of the other: 4e-3, the noise of the tetrahedra)."""
+
+    dual, mesh, pw = plate_case()
+    pvt = material.from_file('POLYFORT_FPP30GFC_K1079').pvt
+    nc = 10
+    edges = 1.0 - (1.0 - np.linspace(0.0, 1.0, nc + 1)) ** 1.6
+    h = pw.node_thickness()
+    T0 = np.full((len(h), nc), 230.0)
+    out = {}
+    for name, (lo, hi) in (('40/80', (40.0, 80.0)), ('60/60', (60.0, 60.0))):
+        T_face = pw.face_temperatures(lambda X, N, lo=lo, hi=hi: np.where(N[:, 2] > 0, hi, lo))
+        T, t = pw.cool_paired(T0, edges, h, T_eject=130.0, rhocp=COOL['rhocp'], k=COOL['k'], T_face=T_face, htc=COOL['htc'], dt=COOL['dt'])
+        pw.set_material(T, edges, pvt, EM, NUM)
+        u = pw.solve()
+        X = pw.solid.disc.node_xy
+        face = np.abs(X[:, 2] + 1e-3) < 1e-9
+        x, y, w = X[face, 0], X[face, 1], u[face, 2]
+        M = np.column_stack([np.ones_like(x), x, y, x * x, y * y, x * y])
+        c = np.linalg.lstsq(M, w, rcond=None)[0]
+        k_fe = np.array([-2 * c[3], -2 * c[4]])
+        i_top, i_bottom = int(np.argmax(dual.xyz[:, 2])), int(np.argmin(dual.xyz[:, 2]))
+        eps_full = shrinkage_strain(pvt, np.concatenate([T[i_bottom][::-1], T[i_top]]))
+        k_exact, _ = curvature(eps_full, full_widths(edges, 2e-3))
+        out[name] = (k_fe, k_exact, t)
+    k1, e1, t1 = out['40/80']
+    k2, e2, _ = out['60/60']
+    note(f"40/80 C: curvature {np.array2string(k1, precision=3)} 1/m against {e1:.3f} ({np.max(np.abs(k1 / e1 - 1)):.1e}), cooling {t1:.2f} s; 60/60 C: {np.array2string(k2, precision=4)} 1/m")
+    assert np.max(np.abs(k1 / e1 - 1)) < 0.03 and np.max(np.abs(k2)) < 1e-2 * np.max(np.abs(k1))
+
+
+def test_box_with_two_halves():
+
+    """The box with a rib, melt at 230 C, the cavity half of the mold (the outer skins: normals away from the centre of the part) at 40 C and the core half (the inner
+    ones) at 80 C: with both at 60 C the paired cooling is that of cool_to_ejection (1e-9); with the two temperatures the inner skins end hotter than the outer ones where the
+    walls are linked, and the part warps more than with equal halves (the largest displacement)."""
+
+    dual, mesh, pw = rib_case()
+    pvt = material.from_file('POLYFORT_FPP30GFC_K1079').pvt
+    nc = 10
+    edges = 1.0 - (1.0 - np.linspace(0.0, 1.0, nc + 1)) ** 1.6
+    h = pw.node_thickness()
+    T0 = np.full((len(h), nc), 230.0)
+    centre = dual.xyz.mean(axis=0)
+    side = lambda lo, hi: (lambda X, N: np.where(np.sum(N * (X - centre), axis=1) < 0.0, hi, lo))                       # inner skins: the core half
+    kw = dict(rhocp=COOL['rhocp'], k=COOL['k'], htc=COOL['htc'], dt=COOL['dt'])
+    T_eq, t_eq = pw.cool_paired(T0, edges, h, T_eject=130.0, T_face=pw.face_temperatures(side(60.0, 60.0)), **kw)
+    T_ref, t_ref = cool_to_ejection(T0, edges, h, COOL['rhocp'], COOL['k'], 60.0, 130.0, htc=COOL['htc'], dt=COOL['dt'])
+    e_eq = np.max(np.abs(T_eq - T_ref))
+    T_face = pw.face_temperatures(side(40.0, 80.0))
+    T_as, t_as = pw.cool_paired(T0, edges, h, T_eject=130.0, T_face=T_face, **kw)
+    linked = np.zeros(len(h), dtype=bool)
+    linked[dual.link_source] = True
+    inner, outer = linked & (T_face == 80.0), linked & (T_face == 40.0)
+    walls = lambda m: T_as[m, -1].mean()
+    disp = {}
+    for name, T in (('equal', T_eq), ('different', T_as)):
+        pw.set_material(T, edges, pvt, EM, NUM)
+        disp[name] = np.linalg.norm(pw.solve(), axis=1).max()
+    note(f"equal halves against cool_to_ejection {e_eq:.1e} C (cooling {t_eq:.2f} s, {t_ref:.2f} s); 40/80 C: {int(inner.sum())} inner and {int(outer.sum())} outer linked nodes, walls at "
+         f"{walls(inner):.0f} and {walls(outer):.0f} C, cooling {t_as:.2f} s; largest displacement {disp['equal'] * 1e3:.3f} mm (equal halves), {disp['different'] * 1e3:.3f} mm (40/80 C)")
+    assert e_eq < 1e-9 and abs(t_eq - t_ref) < 1e-9 and walls(inner) > walls(outer) + 20.0 and disp['different'] > disp['equal']
 
 
 if __name__ == "__main__":

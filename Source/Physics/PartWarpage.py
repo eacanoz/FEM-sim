@@ -7,10 +7,11 @@
 # cells across r. What is sampled are the stiffness and the eigenstrain of every cell (Micromechanics.oriented_materials, from its orientation and from
 # the PVT strain of its matrix), so the solid has, in every point, the material that its layer froze. Then Elasticity solves the free body.
 #
-# The temperature of the columns at the ejection comes from `cool_to_ejection`: each column, mirrored across the midplane, cools with its two faces at
-# the wall temperature (the two skins of a wall do not exchange heat with each other here) until the hottest core is at the ejection temperature,
-# so that the thin walls end colder than the thick ones. Not here yet: faces of the mold at different temperatures (they need the two skins of a wall
-# paired), the packing pressure and the history of solidification inside the mold. SI units, T in C.
+# The temperature of the columns at the ejection comes from `cool_to_ejection` (both faces of a wall at the same temperature: each column, mirrored across
+# the midplane, cools until the hottest core is at the ejection temperature, so that the thin walls end colder than the thick ones) or from
+# `PartWarpage.cool_paired` (the two halves of the mold at different temperatures: the two skins of a wall are paired by the links of the dual
+# domain, the column of the whole thickness is the opposite skin's column reversed followed by the own one, with its own face temperature at each
+# end, and every skin keeps its half of the result). Not here yet: the packing pressure and the history of solidification inside the mold. SI units, T in C.
 
 import numpy as np
 
@@ -180,6 +181,71 @@ class PartWarpage:
 
     def solve(self):
         return self.solid.solve()
+
+    # ----- the two halves of the mold -----
+
+    def node_normals(self):
+
+        """The outward unit normal of every node of the skins (the mean of its skin triangles, weighted by area)."""
+
+        d = self.dual
+        skins = np.isin(d.face, np.asarray(list(d.skins)))
+        X = d.xyz[d.conn[skins]]
+        n = np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0])                                       # |n| = 2 area; outward by the orientation of the dual domain
+        out = np.zeros((len(d.xyz), 3))
+        np.add.at(out, d.conn[skins].ravel(), np.repeat(n, 3, axis=0))
+        return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-300)
+
+    def face_temperatures(self, faces, default=None):
+
+        """The temperature of the mold face against each node of the skins: `faces` is a dict {CAD face of the dual domain: T} (the nodes take the mean of
+        their skin faces; the others `default`) or a function f(points (n, 3), outward normals (n, 3)) -> T (n,) (the side of the mold from the geometry)."""
+
+        d = self.dual
+        if callable(faces):
+            return np.asarray(faces(d.xyz, self.node_normals()), dtype=float)
+        num, cnt = np.zeros(len(d.xyz)), np.zeros(len(d.xyz))
+        for f, T in faces.items():
+            nodes = np.unique(d.conn[d.face == f].ravel())
+            num[nodes] += T
+            cnt[nodes] += 1
+        if default is None and np.any(cnt == 0):
+            raise ValueError("Hay nodos de las pieles sin temperatura de cara: dar todas las caras o un valor por omision.")
+        out = np.full(len(d.xyz), np.nan if default is None else float(default))
+        got = cnt > 0
+        out[got] = num[got] / cnt[got]
+        return out
+
+    def opposite(self):
+
+        """The skin point across the wall of every node: (the three nodes of its triangle (n, 3), its weights (n, 3)); the nodes without a link (the corners, the
+        root of a rib) are their own opposite (a wall of two equal halves)."""
+
+        d = self.dual
+        n = len(d.xyz)
+        nodes = np.repeat(np.arange(n)[:, None], 3, axis=1)
+        w = np.zeros((n, 3))
+        w[:, 0] = 1.0
+        nodes[d.link_source] = d.link_nodes
+        w[d.link_source] = d.link_weights
+        return nodes, w
+
+    def cool_paired(self, T_half, edges, thickness, rhocp, k, T_face, T_eject, htc=None, dt=0.05):
+
+        """cool_to_ejection with the two faces of every wall at their own temperatures (T_face (n,): that of the mold face against each node). The column of the whole
+        thickness of a node is the column of the opposite skin (at the linked point, from the first face) followed by its own, cooled between the temperature of the
+        opposite face and its own; it stops when the hottest core is at T_eject. Returns the half columns of the nodes after it (n, ncells) and the time [s]."""
+
+        T_half = np.asarray(T_half, dtype=float)
+        nodes, w = self.opposite()
+        T_opp = np.einsum('nk,nkc->nc', w, T_half[nodes])
+        face_opp = np.einsum('nk,nk->n', w, np.asarray(T_face, dtype=float)[nodes])
+        widths = full_widths(edges, np.asarray(thickness, dtype=float))
+        nc = T_half.shape[1]
+        full = np.concatenate([T_opp[:, ::-1], T_half], axis=1)
+        T, t = cool_columns(full, widths, rhocp, k, face_opp, np.asarray(T_face, dtype=float), htc_a=htc, htc_b=htc, dt=dt,
+                            until=lambda c: float(np.max(c[:, nc - 1:nc + 1])) <= T_eject)
+        return T[:, nc:], t
 
 
 def cool_to_ejection(T_half, edges, thickness, rhocp, k, T_wall, T_eject, htc=None, dt=0.05):

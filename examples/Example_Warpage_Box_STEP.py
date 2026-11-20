@@ -8,7 +8,9 @@ cold runner with a glass-fibre grade, cooled to the ejection and freed to cool t
 3. The solid of the same STEP in tetrahedra (tet10), with in every point the stiffness and the shrinkage of its layer: Mori-Tanaka and the orientation average
    of the fibres of the cell, and the PVT strain of the polymer between its temperature and 25 C (the PVT of the file is that of the filled grade, not of the
    matrix: the contraction is overestimated).
-4. The free body: displacements (warpage), and the same with isotropic material for comparison. Writes Warpage_Box_STEP.vtu (the volume mesh with the displacement,
+4. The free body: displacements (warpage), and the same with isotropic material for comparison.
+5. The two halves of the mold at different temperatures (cavity half at 40 C, core half at 80 C): the two skins of every wall are paired and the column of the whole
+   thickness cools between its two faces (PartWarpage.cool_paired). Writes Warpage_Box_STEP.vtu (the volume mesh with the displacement,
    its von Mises stress and the deformed shape for ParaView).
 
 Run from the project root:  python -u examples/Example_Warpage_Box_STEP.py        (about 6 min; the filling is 2.5 of them)
@@ -105,6 +107,22 @@ for name, c, A in (('with fibres', FIBER_VOLUME, fill.orientation()), ('isotropi
     print(f"{name}: largest displacement {np.linalg.norm(u, axis=1).max() * 1e3:.3f} mm; the lower face of the base, without its tilt, spans "
           f"{(bow.max() - bow.min()) * 1e3:.3f} mm; von Mises up to {sigma.max() / 1e6:.1f} MPa ({time.perf_counter() - t0:.0f} s)", flush=True)
 
+# 5. the two halves of the mold at different temperatures: the cavity half (outer skins) at 40 C and the core half (inner skins) at 80 C. The two skins of every
+# wall are paired by the links of the dual domain, the column of the whole thickness cools between the two faces, and each skin keeps its half.
+centre = dual.xyz.mean(axis=0)
+T_face = part.face_temperatures(lambda X, N: np.where(np.sum(N * (X - centre), axis=1) < 0.0, 80.0, 40.0))       # the normals point out of the part: inner skins look at the core
+T_halves, t_halves = part.cool_paired(fill.T, edges, h_node, mat.rho * mat.Cp, mat.k, T_face, T_EJECT, htc=HTC)
+part.set_material(T_halves, edges, mat.pvt, E_M, NU_M, E_F, NU_F, c=FIBER_VOLUME, aspect=20.0, A_cells=fill.orientation(), T_room=T_ROOM)
+u_halves = part.solve().copy()
+sigma_halves = part.solid.nodal(von_mises(part.solid.stress()))
+base = np.abs(part.solid.disc.node_xy[:, 2] + H_BASE / 2 * 1e-3) < 1e-6
+plane = np.column_stack([np.ones(base.sum()), part.solid.disc.node_xy[base, 0], part.solid.disc.node_xy[base, 1]])
+bow = u_halves[base, 2] - plane @ np.linalg.lstsq(plane, u_halves[base, 2], rcond=None)[0]
+print(f"halves at 40 / 80 C: cooled {t_halves:.1f} s; largest displacement {np.linalg.norm(u_halves, axis=1).max() * 1e3:.3f} mm (equal halves "
+      f"{np.linalg.norm(results['with fibres'][0], axis=1).max() * 1e3:.3f} mm); the lower face of the base spans {(bow.max() - bow.min()) * 1e3:.3f} mm; "
+      f"von Mises up to {sigma_halves.max() / 1e6:.1f} MPa", flush=True)
+
 u, sigma = results['with fibres']
-write_vtu(os.path.join(OUT, "Warpage_Box_STEP.vtu"), mesh, {'displacement': u, 'von_mises': sigma, 'displacement_isotropic': results['isotropic'][0]}, binary=True)
+write_vtu(os.path.join(OUT, "Warpage_Box_STEP.vtu"), mesh, {'displacement': u, 'von_mises': sigma, 'displacement_isotropic': results['isotropic'][0],
+                                                            'displacement_halves_40_80': u_halves, 'von_mises_halves_40_80': sigma_halves}, binary=True)
 print("wrote Warpage_Box_STEP.vtu")

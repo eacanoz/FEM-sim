@@ -73,7 +73,7 @@ def cool_columns(T, widths, rhocp, k, T_a, T_b, htc_a=None, htc_b=None, duration
         diag[:, 0] += wall_a
         diag[:, -1] += wall_b
         rhs = rhocp * widths / h * T
-        rhs[:, 0] += wall_a * T_a
+        rhs[:, 0] += wall_a * T_a                                                              # T_a, T_b: numbers or one per column
         rhs[:, -1] += wall_b * T_b
         T = _tridiagonal(lower, diag, upper, rhs)
         t += h
