@@ -7,12 +7,16 @@
     result.field('u', component=0)    # one component
     result.value_range('T')           # (min, max) over every step: a fixed color scale for an animation
     result.series('T')                # (nodes, n_steps)
+    result.has('vorticity')           # True if it is stored or can be derived (vorticity, divergence, shear_rate from the velocity 'u')
     result.dimension                  # 1, 2 or 3: number of coordinates of the nodes
 
 Everything is read-only and no copy of the solution is made.
 """
 
 import numpy as np
+
+
+_DERIVED = ('vorticity', 'divergence', 'shear_rate')
 
 
 class Result:
@@ -26,6 +30,10 @@ class Result:
         if isinstance(source, Result):
             return
 
+        self.case = source                                                                  # what the user gave (an InjectionCase, maybe)
+        if hasattr(source, 'filling') and hasattr(source, 'clamp_history'):                # InjectionCase: its HeleShawFilling
+            source = source.filling
+
         self.source = source
         self._cache = {}
         self._filling = False
@@ -34,13 +42,25 @@ class Result:
             if source.sol is None:
                 raise RuntimeError("El modelo no tiene solucion: llame a solve() antes del posprocesado.")
             self._arrays = source.sol
-            self._times = None if source.timeVector is None else np.asarray(source.timeVector, dtype=float)
         elif hasattr(source, 'fill_time') and hasattr(source, 'mesh'):                      # HeleShawFilling
             self._filling = True
             self._arrays = {name: getattr(source, name, None) for name in ('fill_time', 'p', 'fill_factor')}
-            self._times = None
+            if getattr(source, 'thermal', None) is not None:                                # with the energy equation across the gap
+                self._arrays['T'] = source.mean_temperature()
+                self._arrays['frozen_fraction'] = source.frozen_fraction()
+            if getattr(source, 'crystal', None) is not None:
+                self._arrays['crystallinity'] = source.crystallinity() @ source.thermal['dz']
         else:
             raise TypeError("Result: se esperaba un Model resuelto o un HeleShawFilling.")
+
+    @classmethod
+    def _renewed(cls, old):
+
+        """A new Result of the same source (its arrays are read again) that keeps the geometry caches of the old one."""
+
+        new = cls(old.case)
+        new._cache = old._cache
+        return new
 
     # --- geometry ---------------------------------------------------------------------------------------------------
 
@@ -84,6 +104,36 @@ class Result:
         return names
 
     @property
+    def available_fields(self):
+
+        """Stored fields plus the ones derived from the velocity: vorticity, divergence and (if absent) shear_rate."""
+
+        names = self.fields
+        if self._has_velocity():
+            names = names + [n for n in _DERIVED if n not in names]
+
+        return names
+
+    def has(self, name):
+        return name in self.available_fields
+
+    def _has_velocity(self):
+
+        if 'u' not in self.fields or self._filling:
+            return False
+        shape = np.shape(self._arrays['u'])
+
+        return len(shape) >= 2 and shape[1] == self.dimension >= 2
+
+    @property
+    def _times(self):
+
+        """Times of the stored steps, read from the model each time (a new solve may have changed them); None if steady or a filling."""
+
+        vector = None if self._filling else self.source.timeVector
+        return None if vector is None else np.asarray(vector, dtype=float)
+
+    @property
     def times(self):
         return self._times
 
@@ -116,7 +166,9 @@ class Result:
         """Nodal array of a field at one step with the shape the solver gave it: (nodes,) or (nodes, components)."""
 
         if name not in self.fields:
-            raise KeyError(f"Campo {name!r} desconocido (disponibles: {self.fields}).")
+            if name in _DERIVED and self._has_velocity():
+                return self._derive(name, step)
+            raise KeyError(f"Campo {name!r} desconocido (disponibles: {self.available_fields}).")
 
         values = np.asarray(self._arrays[name], dtype=float)
         if self._is_series(values):
@@ -165,6 +217,33 @@ class Result:
 
         return entry[1]
 
+    def _derive(self, name, step):
+
+        """Nodal field derived from the velocity: gradients at the Gauss points, projected to the nodes (Discretization.project)."""
+
+        disc = self.discretization
+        velocity = self.raw('u', step)
+        gradient = disc.gradient(velocity)                                      # (nel, ngp, k, dim): G[..., a, b] = d u_a / d x_b
+        radial = disc.interpolate(velocity)[..., 0] / disc.radius if self.axisymmetric else None
+
+        if name == 'divergence':
+            values = np.trace(gradient, axis1=-2, axis2=-1)
+            if radial is not None:
+                values = values + radial
+        elif name == 'shear_rate':
+            strain = 0.5 * (gradient + np.swapaxes(gradient, -1, -2))
+            square = 2.0 * np.einsum('egab,egab->eg', strain, strain)
+            if radial is not None:
+                square = square + 2.0 * radial ** 2
+            values = np.sqrt(square)
+        elif disc.dim == 2:                                                     # vorticity d v/d x - d u/d y (r-z: d u_z/d r - d u_r/d z)
+            values = gradient[..., 1, 0] - gradient[..., 0, 1]
+        else:
+            values = np.stack([gradient[..., 2, 1] - gradient[..., 1, 2], gradient[..., 0, 2] - gradient[..., 2, 0],
+                               gradient[..., 1, 0] - gradient[..., 0, 1]], axis=-1)
+
+        return disc.project(values)
+
     def is_vector(self, name):
         return self.raw(name, 0).ndim == 2
 
@@ -176,7 +255,7 @@ class Result:
         low, high = np.inf, -np.inf
         for index in indices:
             values = self.field(name, index, component)
-            low, high = min(low, float(values.min())), max(high, float(values.max()))
+            low, high = min(low, float(np.nanmin(values))), max(high, float(np.nanmax(values)))
 
         return low, high
 
@@ -184,5 +263,5 @@ class Result:
 
         """Rows {'campo', 'min', 'max', 'media'} of the fields at one step (the magnitude for vectors)."""
 
-        return [{'campo': name, 'min': float(v.min()), 'max': float(v.max()), 'media': float(v.mean())}
+        return [{'campo': name, 'min': float(np.nanmin(v)), 'max': float(np.nanmax(v)), 'media': float(np.nanmean(v))}
                 for name in (fields or self.fields) for v in [self.field(name, step)]]

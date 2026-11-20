@@ -13,12 +13,12 @@ import time
 
 import numpy as np
 import matplotlib.pyplot as plt
-import matplotlib.tri as mtri
 
 from Source.Pre_processing.Mesh import Mesh
 from Source.core import Model
 from Source.Material import material
 from Source.Physics.FluidFlow import ff
+from Source.Post_processing.Presets import streamlines
 from Source.enums import ElementType, StudyType, ProblemType, SolverType, DirectSolvers
 
 N = 64
@@ -31,7 +31,6 @@ GHIA_RE100 = np.array([[1.0000, 1.00000], [0.9766, 0.84123], [0.9688, 0.78871], 
 
 mesh = Mesh()
 mesh.generate2DMesh((1.0, 1.0), (N, N), ElementType.quadrilateral)
-xy = np.array([n.coor for n in mesh.NL])
 
 model = Model(name='cavidad', dim=2, mesh=mesh, mat=material('fluido', miu=1.0 / REYNOLDS[0], rho=1.0), psc=ff)
 model.physics.setInertia(True)
@@ -40,16 +39,16 @@ model.physics.addBC_NoSlipEdges(mesh.boundary_edges(lambda x, y: y < 1e-9 or x <
 model.solverConfiguration(Study=StudyType.steady_state, Type=ProblemType.nonlinear, Method=SolverType.direct,
                           Solver=DirectSolvers.PARDISO)
 
-line = np.abs(xy[:, 0] - 0.5) < 1e-9
-order = np.argsort(xy[line, 1])
-y_line = xy[line, 1][order]
+# perfil de u en la linea vertical central (model.post.line muestrea el campo sobre un segmento)
+CENTER = dict(p0=(0.5, 0.0), p1=(0.5, 1.0), n=N + 1)
+y_line = np.linspace(0.0, 1.0, N + 1)
 
 solutions = {}
 for Re in REYNOLDS:
     model.physics.setViscosity(1.0 / Re)       # the previous solution stays in the fields: continuation in Re
     start = time.perf_counter()
     model.solve()
-    u_line = model.sol['u'][line, 0][order]
+    u_line = model.post.line('u', component=0, **CENTER)[1]
     solutions[Re] = (model.sol['u'].copy(), model.sol['p'].copy(), u_line)
 
     k = np.argmin(u_line)
@@ -73,16 +72,7 @@ axes[0].set_ylabel('y')
 axes[0].grid(True)
 axes[0].legend()
 
-u = solutions[REYNOLDS[-1]][0]
-triang = mtri.Triangulation(xy[:, 0], xy[:, 1])
-cs = axes[1].tricontourf(triang, np.linalg.norm(u, axis=1), levels=40, cmap='viridis')
-fig.colorbar(cs, ax=axes[1], label='|u|')
-g = np.linspace(0, 1, 200)
-gx, gy = np.meshgrid(g, g)
-ux = mtri.LinearTriInterpolator(triang, u[:, 0])(gx, gy)
-uy = mtri.LinearTriInterpolator(triang, u[:, 1])(gx, gy)
-axes[1].streamplot(gx, gy, ux, uy, color='w', density=2.0, linewidth=0.5)
-axes[1].set_aspect('equal')
+streamlines(model, ax=axes[1], color='w', density=2.0)                 # |u| y lineas de corriente (la ultima solucion: Re = 1000)
 axes[1].set_title(f'Re = {REYNOLDS[-1]:.0f}: velocidad y lineas de corriente')
 
 plt.show()

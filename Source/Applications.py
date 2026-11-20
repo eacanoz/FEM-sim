@@ -337,6 +337,18 @@ class InjectionCase:
             results['frozen_fraction_mean'] = float(filling.frozen_fraction().mean())
         return results
 
+    @property
+    def post(self):
+
+        """Post-processing (Source/Post_processing/Plot.py): case.post.injection(), case.post.plot('p'), case.post.animate_filling('llenado.gif')."""
+
+        from Source.Post_processing.Plot import Post
+
+        if getattr(self, '_post', None) is None:
+            self._post = Post(self)
+
+        return self._post
+
     def isochrones(self, n=10):
 
         """n equally spaced fill times between 0 and the last node filled [s]."""

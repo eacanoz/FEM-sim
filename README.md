@@ -37,10 +37,24 @@ el barrido en procesos, `--dry-run` solo comprueba el archivo. Tipos: `slit_die`
 `SlitDie`, `CapillaryRheometer`, `InjectionCase` (`Source/Applications.py`). Ejemplos en `examples/casos/`; formato y cómo añadir tipos
 en la cabecera de `Source/Cases.py`.
 
-Informe y visor: `output.report = true` en un caso escribe `<nombre>_report.html` (un archivo autocontenido: parámetros, resultados,
-campos, convergencia, sondas), y `Report` (`Source/Post_processing/Report.py`) arma el mismo informe para cualquier modelo resuelto. Para
-mallas 3D y superficies, `pip install femsim[view]` instala pyvista y `Source/Post_processing/Viewer.py` da `show(modelo, 'T')` y
-`to_pyvista(malla, campos)`; sin él, `exportVTK` sigue sirviendo para ParaView.
+Posprocesado: un modelo resuelto trae `model.post` (y `InjectionCase`/`HeleShawFilling` también: `case.post`), sin escribir código de gráficos:
+
+```python
+model.post.summary()                      # mín, máx y media de cada campo
+model.post.plot('T')                      # 1D curva, 2D contorno (también axisimétrico), 3D con pyvista; vectores por su magnitud
+model.post.plot('vorticity')              # vorticidad, divergencia y cizalla se derivan de la velocidad si el modelo no las guarda
+model.post.flow()                         # velocidad con líneas de corriente, presión, cizalla, viscosidad y vorticidad
+model.post.animate('T', 'T.gif')          # GIF (MP4 con imageio-ffmpeg) con la escala de color fija
+model.post.history('T', (0.1, 0.05))      # evolución en un punto; también sample, line (perfil sobre un segmento)
+model.post.integrate('T'); model.post.flux('u', 'salida')   # integrales, medias y caudal por una frontera (2 pi en axisimétrico)
+case.post.injection()                     # isocronas, presión, T, capa congelada, presión de entrada y fuerza de cierre
+case.post.animate_filling('llenado.gif')  # avance del frente de fundido
+model.post.report('informe.html')         # informe HTML con las secciones que la física necesita
+```
+
+`output.report = true` en un caso escribe `<nombre>_report.html` con ese mismo informe (parámetros, resultados, campos, flujo o isócronas,
+convergencia, sondas). Para mallas 3D y superficies, `pip install femsim[view]` instala pyvista; `pip install femsim[video]` añade el MP4.
+Sin pyvista, `exportVTK` sigue sirviendo para ParaView. Diseño y estado: `docs/PLAN_POSPROCESADO.md`.
 
 > Documentación detallada:
 > - [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md): cómo está organizado el código y cómo extenderlo.
@@ -354,6 +368,11 @@ python Test/test_3d_viscoelastic.py      # 3D fase 4: ecuacion de b en 3D, homog
 python Test/test_3d_polymer.py           # 3D fase 3: leyes, Cross-WLF + calor, compresible, deslizamiento (3D = 2D), tangente, dado ancho (7)
 python Test/test_3d_flow.py              # 3D fase 2: Poiseuille, conducto frente a la serie, tuberia frente al axisimetrico, Ethier-Steinman estacionario y transitorio, SUPG/PSPG, bloques (9)
 python Test/test_turbulence.py            # Etapa 16: distancia a la pared, canal turbulento Re_τ 180/395, límite laminar, tangente, viscosidad turbulenta (5)
+python Test/test_post_plot.py             # posprocesado 1: Result y plot() en 1D, 2D (Q4, T3, axisimétrico), vectores, transitorio, 3D (7)
+python Test/test_post_analysis.py         # posprocesado 2: puntos, perfiles, historias, integrales y flujos frente a valores exactos (7)
+python Test/test_post_animation.py        # posprocesado 3: GIF/MP4 en 1D, 2D y 3D, escala fija, errores (7)
+python Test/test_post_presets.py          # posprocesado 4: campos derivados, flujo con líneas de corriente, inyección y frente (6)
+python Test/test_post_report.py           # posprocesado 5: informe por dimensión y física, caso de inyección (5)
 ```
 
 Todas deben pasar antes de hacer un commit que toque el núcleo (`Source/`).
@@ -379,6 +398,14 @@ Source/
     FluidFlow.py               ff: flujo incompresible (Stokes y Navier–Stokes, no newtoniano, calentamiento viscoso) con PSPG/SUPG/LSIC
     Rheology.py                leyes de viscosidad μ(γ̇, T): potencia, Carreau–Yasuda, Cross, Cross–WLF, Bingham, Herschel–Bulkley, Arrhenius
     Turbulence.py              sa: Spalart–Allmaras (SA-neg), distancia a la pared, viscosidad turbulenta
+  Post_processing/
+    Result.py                  vista uniforme de la solución (campos, pasos, magnitud, rangos) y campos derivados de la velocidad
+    Plot.py                    plot() 1D/2D/3D y Post (la API de model.post)
+    Analysis.py                puntos, perfiles, historias, integrales, medias y flujos
+    Animation.py               GIF/MP4 de soluciones transitorias y del frente de llenado
+    Presets.py                 flow(), streamlines(), injection()
+    Fields.py                  nombres, unidades y mapas de color de los campos
+    Report.py, Viewer.py, VTK.py   informe HTML, visor pyvista y salida VTK
   Primals/                     campos escalares y vectoriales (valores nodales)
   Simulation/
     Discretization.py          geometría en los puntos de Gauss y facetas (cualquier dimensión)

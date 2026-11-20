@@ -57,6 +57,9 @@ def _field_values(source, name, step):
 
     """(mesh, values of the field) of a Model (solution fields), a HeleShawFilling (its nodal arrays) or a Mesh with a dict."""
 
+    if hasattr(source, 'available_fields'):                                         # a Result: stored and derived fields
+        return source.mesh, source.raw(name, step)
+
     if hasattr(source, 'sol') and hasattr(source, 'mesh'):
         if source.sol is None:
             raise RuntimeError("El modelo no tiene solucion: llame a solve() antes de mostrarlo.")
@@ -113,7 +116,7 @@ def show(source, field, step=None, warp=None, screenshot=None, off_screen=None, 
 
     plotter = pv.Plotter(off_screen=off_screen, window_size=list(window_size))
     plotter.add_mesh(grid, scalars=field, cmap=cmap, show_edges=show_edges, clim=clim,
-                     scalar_bar_args={'title': title or field, 'vertical': True, 'position_x': 0.88, 'position_y': 0.15,
+                     scalar_bar_args={'title': title or field, 'vertical': True, 'position_x': 0.78, 'position_y': 0.15,
                                       'height': 0.7, 'width': 0.06})
     plotter.add_axes()
 

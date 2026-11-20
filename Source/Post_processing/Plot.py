@@ -15,10 +15,8 @@ interactive, so it is safe in scripts without a screen (MPLBACKEND=Agg) and in n
 
 import numpy as np
 
-from Source.Post_processing import Analysis
+from Source.Post_processing import Analysis, Fields
 from Source.Post_processing.Result import Result
-
-_LABELS = {'T': 'T [°C]', 'p': 'p [Pa]', 'fill_time': 'tiempo de llenado [s]', 'fill_factor': 'fill factor'}
 
 
 def _pyplot():
@@ -29,11 +27,7 @@ def _pyplot():
 
 
 def _label(name, component):
-
-    base = _LABELS.get(name, name)
-    if component is None or component == 'magnitude':
-        return base
-    return f"{base} (comp. {component})"
+    return Fields.label(name, component)
 
 
 def _finish(figure, show, save):
@@ -69,7 +63,10 @@ def _plot_1d(result, name, steps, component, ax, title):
     return figure
 
 
-def _plot_2d(result, name, step, component, ax, levels, vmin, vmax, cmap, title, show_mesh):
+def _plot_2d(result, name, step, component, ax, levels, vmin, vmax, cmap, title, show_mesh, hide=None):
+
+    """Filled contour on an axes. hide: boolean per node, the triangles with a hidden node are left out (nodes with no value, NaN,
+    are always hidden: the nodes a filling has not reached)."""
 
     plt = _pyplot()
     figure, ax = (ax.figure, ax) if ax is not None else plt.subplots()
@@ -77,20 +74,37 @@ def _plot_2d(result, name, step, component, ax, levels, vmin, vmax, cmap, title,
     values = result.field(name, step, component)
     triangulation = result.mesh.triangulation()
 
+    hidden = ~np.isfinite(values)
+    if hide is not None:
+        hidden = hidden | np.asarray(hide, dtype=bool)
+    if hidden.any():
+        triangulation.set_mask(hidden[triangulation.triangles].any(axis=1))
+        values = np.where(hidden, 0.0, values)
+    shown = values[~hidden] if hidden.any() else values
+
+    cmap = cmap or Fields.colormap(name)
+    if vmin is None and vmax is None and Fields.is_symmetric(name) and shown.size:
+        vmax = float(np.abs(shown).max())
+        vmin = -vmax
     if vmin is None:
-        vmin = float(values.min())
+        vmin = float(shown.min()) if shown.size else 0.0
     if vmax is None:
-        vmax = float(values.max())
+        vmax = float(shown.max()) if shown.size else 1.0
 
     flat = (vmax - vmin) <= 1e-12 * max(abs(vmin), abs(vmax), 1e-300)       # a uniform field: tricontourf needs a range
     if flat:
         vmin, vmax = vmin - 0.5, vmax + 0.5
-    edges = np.linspace(vmin, vmax, int(levels) + 1) if np.isscalar(levels) else np.asarray(levels, dtype=float)
-    contour = ax.tricontourf(triangulation, values, levels=edges, vmin=vmin, vmax=vmax, cmap=cmap, extend='both')
-    figure.colorbar(contour, ax=ax, label=_label(name, component))
 
-    if show_mesh:
-        ax.triplot(triangulation, color='k', linewidth=0.3, alpha=0.5)
+    if shown.size and not np.all(triangulation.mask if triangulation.mask is not None else False):
+        edges = np.linspace(vmin, vmax, int(levels) + 1) if np.isscalar(levels) else np.asarray(levels, dtype=float)
+        contour = ax.tricontourf(triangulation, values, levels=edges, vmin=vmin, vmax=vmax, cmap=cmap, extend='both')
+        figure.colorbar(contour, ax=ax, label=_label(name, component))
+        if show_mesh:
+            ax.triplot(triangulation, color='k', linewidth=0.3, alpha=0.5)
+    else:                                                                   # nothing to draw yet: the frame of the part
+        coords = result.mesh.coords
+        ax.set_xlim(coords[:, 0].min(), coords[:, 0].max())
+        ax.set_ylim(coords[:, 1].min(), coords[:, 1].max())
 
     ax.set_aspect('equal')
     ax.set_xlabel("r [m]" if result.axisymmetric else "x [m]")
@@ -102,7 +116,7 @@ def _plot_2d(result, name, step, component, ax, levels, vmin, vmax, cmap, title,
     return figure
 
 
-def plot(source, field=None, step=None, component='magnitude', ax=None, levels=24, vmin=None, vmax=None, cmap='viridis',
+def plot(source, field=None, step=None, component='magnitude', ax=None, levels=24, vmin=None, vmax=None, cmap=None,
          title=None, show_mesh=False, show=None, save=None, **view_options):
 
     """Draws a nodal field of a solved Model (or a HeleShawFilling). field: name (default the first field). step: index of a time step
@@ -112,13 +126,12 @@ def plot(source, field=None, step=None, component='magnitude', ax=None, levels=2
     (warp, cut, show_edges, ...) and the pyvista plotter is returned, otherwise the Figure."""
 
     result = Result(source)
-    fields = result.fields
-    if not fields:
+    if not result.fields:
         raise RuntimeError("No hay campos nodales que dibujar.")
 
-    name = field or fields[0]
-    if name not in fields:
-        raise KeyError(f"Campo {name!r} desconocido (disponibles: {fields}).")
+    name = field or result.fields[0]
+    if not result.has(name):
+        raise KeyError(f"Campo {name!r} desconocido (disponibles: {result.available_fields}).")
 
     if component not in (None, 'magnitude') and not result.is_vector(name):
         raise ValueError(f"El campo {name!r} es escalar: component no aplica.")
@@ -148,7 +161,8 @@ def _plot_3d(result, name, step, save, show, view_options, cmap, title, componen
         raise ImportError("Las mallas 3D necesitan pyvista. " + Viewer.INSTALL_HINT)
 
     off_screen = (not show) if show is not None else None
-    return Viewer.show(result.source, name, step=step, screenshot=save, off_screen=off_screen, cmap=cmap, title=title, **view_options)
+    return Viewer.show(result, name, step=step, screenshot=save, off_screen=off_screen, cmap=cmap or Fields.colormap(name),
+                       title=title or Fields.label(name), **view_options)
 
 
 def plot_line(source, field, p0, p1, n=101, step=None, component='magnitude', ax=None, show=None, save=None, title=None):
@@ -219,8 +233,13 @@ class Post:
     @property
     def result(self):
 
-        if self._result is None or getattr(self._source, 'sol', self._result._arrays) is not self._result._arrays:   # first use, or re-solved
-            self._result = Result(self._source)                # raises if the model has no solution yet
+        source = self._source
+        if self._result is None:
+            self._result = Result(source)                      # raises if the model has no solution yet
+        elif not hasattr(source, 'sol'):                       # a filling or injection case: its arrays are read again after a new run
+            self._result = Result._renewed(self._result)
+        elif source.sol is not self._result._arrays:           # a model solved again
+            self._result = Result(source)
 
         return self._result
 
@@ -236,6 +255,48 @@ class Post:
 
     def plot_history(self, field, points, **options):
         return plot_history(self.result, field, points, **options)
+
+    def report(self, path=None, title=None, subtitle=None, **options):
+
+        """Writes the HTML report of the model (a flow, a transient solution, a filling: the sections it needs) and returns its path.
+        Default path: <name>_report.html. options go to Report.add_model (fields, max_fields, step)."""
+
+        from Source.Post_processing.Report import Report
+
+        source = self._source
+        name = getattr(source, 'name', None) or 'informe'
+        report = Report(title or name, subtitle)
+
+        if self.result._filling:
+            report.add_injection(self.result)
+        else:
+            report.add_model(source, **options)
+
+        return report.save(path or f"{name}_report.html")
+
+    def flow(self, **options):
+
+        from Source.Post_processing.Presets import flow
+
+        return flow(self.result, **options)
+
+    def streamlines(self, **options):
+
+        from Source.Post_processing.Presets import streamlines
+
+        return streamlines(self.result, **options)
+
+    def injection(self, **options):
+
+        from Source.Post_processing.Presets import injection
+
+        return injection(self.result, **options)
+
+    def animate_filling(self, path, **options):
+
+        from Source.Post_processing.Animation import animate_filling
+
+        return animate_filling(self.result, path, **options)
 
     def animate(self, field, path, **options):
 

@@ -18,7 +18,7 @@ import tempfile
 
 import numpy as np
 
-from Source.Post_processing import Plot
+from Source.Post_processing import Fields, Plot
 from Source.Post_processing.Result import Result
 
 VIDEO_HINT = "Para escribir MP4 instale imageio-ffmpeg (pip install imageio-ffmpeg, o pip install femsim[video]); un .gif no necesita nada mas."
@@ -88,7 +88,7 @@ def _frames_pyvista(result, name, indices, component, bounds, cmap, title, view_
     with tempfile.TemporaryDirectory() as folder:
         png = os.path.join(folder, 'frame.png')
         for index in indices:
-            Viewer.show(result.source, name, step=index, screenshot=png, cmap=cmap, title=_title(title, result, index, name),
+            Viewer.show(result, name, step=index, screenshot=png, cmap=cmap or Fields.colormap(name), title=_title(title, result, index, name),
                         clim=bounds, **view_options)
             with Image.open(png) as image:
                 yield np.asarray(image.convert('RGB')).copy()
@@ -131,7 +131,7 @@ def write_frames(path, frames, fps=10):
     raise ValueError(f"Formato {extension!r} no soportado: use .gif o .mp4.")
 
 
-def animate(source, field, path, steps=None, every=1, fps=10, component='magnitude', fixed_range=True, levels=24, cmap='viridis',
+def animate(source, field, path, steps=None, every=1, fps=10, component='magnitude', fixed_range=True, levels=24, cmap=None,
             title=None, figsize=(6.0, 4.5), dpi=100, **view_options):
 
     """Writes the evolution of a field of a transient solution as a GIF or MP4 and returns path. steps: indices of the frames
@@ -141,8 +141,8 @@ def animate(source, field, path, steps=None, every=1, fps=10, component='magnitu
     result = Result(source)
 
     name = field or result.fields[0]
-    if name not in result.fields:
-        raise KeyError(f"Campo {name!r} desconocido (disponibles: {result.fields}).")
+    if not result.has(name):
+        raise KeyError(f"Campo {name!r} desconocido (disponibles: {result.available_fields}).")
     if component not in (None, 'magnitude') and not result.is_vector(name):
         raise ValueError(f"El campo {name!r} es escalar: component no aplica.")
 
@@ -159,3 +159,43 @@ def animate(source, field, path, steps=None, every=1, fps=10, component='magnitu
         frames = _frames_matplotlib(result, name, indices, component, bounds, levels, cmap, title, figsize, dpi)
 
     return write_frames(path, frames, fps)
+
+
+def animate_filling(source, path, field='fill_time', n_frames=30, fps=10, levels=24, cmap=None, title=None, figsize=(6.0, 4.5), dpi=100):
+
+    """GIF/MP4 of the advance of the melt front in a cavity (an InjectionCase after run(), or a HeleShawFilling): in each frame the
+    field (default the fill time, so the colors are the isochrones) is drawn only where the melt has arrived by then. The other
+    fields (p, T, ...) are the final ones, shown as the front reaches them. n_frames equally spaced instants up to the last node
+    filled; title: text with {t}. Returns path."""
+
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    result = Result(source)
+    if not result._filling:
+        raise TypeError("animate_filling espera un InjectionCase o un HeleShawFilling (un modelo transitorio se anima con animate).")
+    if result.dimension != 2 and not (result.dimension == 3 and result.is_planar):
+        raise NotImplementedError("animate_filling dibuja la planta 2D de la cavidad.")
+    if not result.has(field):
+        raise KeyError(f"Campo {field!r} desconocido (disponibles: {result.available_fields}).")
+
+    arrival = result.field('fill_time')
+    if not np.isfinite(arrival).any() or np.nanmax(arrival) <= 0.0:
+        raise ValueError("El llenado no avanzo: no hay frente que animar (llame a run() antes).")
+
+    values = result.field(field)
+    low, high = float(np.nanmin(values)), float(np.nanmax(values))
+    instants = np.linspace(0.0, float(np.nanmax(arrival)), int(n_frames) + 1)[1:]
+
+    def frames():
+        figure = Figure(figsize=figsize, dpi=dpi, layout='constrained')
+        canvas = FigureCanvasAgg(figure)
+        for t in instants:
+            figure.clear()
+            ax = figure.add_subplot()
+            text = title.format(t=t) if title else f"{field}, t = {t:.4g} s"
+            Plot._plot_2d(result, field, None, 'magnitude', ax, levels, low, high, cmap, text, False, hide=~(arrival <= t))
+            canvas.draw()
+            yield np.asarray(canvas.buffer_rgba())[..., :3].copy()
+
+    return write_frames(path, frames(), fps)

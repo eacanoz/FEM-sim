@@ -100,18 +100,17 @@ print("solo muestra orden 2 cuando el paso es suficientemente pequeno.")
 model, elapsed = solve_plate(0.5, total_time / 60)
 T = np.asarray(model.sol['T'])
 times = model.timeVector
-xy = np.array([node.coor for node in model.mesh.NL])
-probe_node = int(np.argmin((xy[:, 0] - probe[0]) ** 2 + (xy[:, 1] - probe[1]) ** 2))
+T_probe = model.post.history('T', probe)[1]                 # evolucion en el punto de control (interpolada en la malla)
 
 print(f"\nCorrida base (Crank-Nicolson, dt = {total_time / 60:.1f} s): {elapsed:.3f} s")
-print(f"  T maxima: {T[:, 0].max():.1f} C -> {T[:, -1].max():.1f} C;  T en el centro: {T[probe_node, 0]:.1f} C -> {T[probe_node, -1]:.1f} C")
+print(f"  T maxima: {T[:, 0].max():.1f} C -> {T[:, -1].max():.1f} C;  T en el centro: {T_probe[0]:.1f} C -> {T_probe[-1]:.1f} C")
 
 # ----- Grafico 1: instantaneas -----
 
 snapshots = [0, 3, 12, 60]
 fig1, axes = plt.subplots(1, len(snapshots), figsize=(15, 3.6), sharey=True)
 for ax, step in zip(axes, snapshots):
-    contour = model.postProcess2D(step=step, ax=ax)
+    model.post.plot('T', step=step, ax=ax)
     ax.set_title(f't = {times[step]:.0f} s  (Tmax = {T[:, step].max():.0f} C)')
     if ax is not axes[0]:
         ax.set_ylabel('')
@@ -122,7 +121,7 @@ fig1.tight_layout()
 fig2, (ax_t, ax_c) = plt.subplots(1, 2, figsize=(11, 4.5))
 
 ax_t.plot(times, T.max(axis=0), label='Maximo')
-ax_t.plot(times, T[probe_node], label=f'Centro {probe}')
+ax_t.plot(times, T_probe, label=f'Centro {probe}')
 ax_t.plot(times, T.mean(axis=0), label='Media nodal')
 ax_t.set_xlabel('t [s]')
 ax_t.set_ylabel('Temperatura [C]')
@@ -141,4 +140,5 @@ ax_c.grid(True, which='both', alpha=0.3)
 ax_c.legend()
 
 fig2.tight_layout()
+# model.post.animate('T', 'placa_transitoria.gif', every=2)   # el mismo enfriamiento como GIF (escala de color fija)
 plt.show()
