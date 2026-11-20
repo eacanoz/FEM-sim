@@ -237,6 +237,12 @@ class Post:
     def plot_history(self, field, points, **options):
         return plot_history(self.result, field, points, **options)
 
+    def animate(self, field, path, **options):
+
+        from Source.Post_processing.Animation import animate
+
+        return animate(self.result, field, path, **options)
+
     def sample(self, field, points, **options):
         return Analysis.sample(self.result, field, points, **options)
 
