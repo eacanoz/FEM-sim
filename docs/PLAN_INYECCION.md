@@ -191,8 +191,17 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   de la matriz sobreestima la contracción (hace falta el PVT de la matriz y su fracción de fibra, o descontar la parte de la fibra); (2) cierre de la orientación más fino que el híbrido (IBOF) y
   la orientación real del llenado en lugar de la cortadura sintética de la prueba; (3) fibras con distribución de longitudes; (4) las piezas que no son placas y la correspondencia con las pieles;
   (5) la comparación con medidas: la contracción anisótropa tiene el sentido correcto (menos en la dirección del flujo) pero no está calibrada.
+- **Fase 5d hecha (2026-11-19): alabeo de piezas CAD.** `Source/Physics/PartWarpage.py`: `volume_mesh_from_step` (tet10 con gmsh, coordenadas a m); `PartWarpage(dual, malla)`: para cada punto de Gauss del
+  sólido, el punto más cercano de las pieles (`closest_on_triangles`, exacto, entre los triángulos de los k centroides más próximos), la distancia d, el espesor h del nodo y r = 1 − 2d/h (1 en la
+  pared, 0 en el plano medio); `sample` interpola las columnas de los tres nodos en el plano y entre los centros de las celdas en r; `set_material` toma T y A por celda, la contracción del PVT de la matriz
+  y el material orientado (`Micromechanics.oriented_materials`, vectorizado) y los muestrea; `cool_to_ejection` enfría las columnas (espejadas, las dos caras a la temperatura del molde) hasta que el
+  núcleo más caliente baja a la de expulsión, de modo que las paredes finas acaban más frías. `Elasticity` acepta la rigidez por punto de Gauss. `Test/test_part_warpage.py` (4) y
+  `examples/Example_Warpage_Box_STEP.py` (3 min: llena con canal frío y fibras, enfría y da 0.23 mm de desplazamiento con fibras y 0.29 mm isótropo; sin medidas). **Sin hacer:** (1) las dos caras del molde a
+  temperaturas distintas en una pieza (necesita emparejar las dos pieles de cada pared: hoy cada piel se enfría con las dos caras a la misma temperatura); (2) la historia de solidificación dentro
+  del molde y la presión congelada del empaque; (3) el PVT de la matriz en vez del del compuesto; (4) la correspondencia en las esquinas y uniones en T (hay un 2 % de puntos a más de medio espesor
+  de una piel, tomados como plano medio); (5) la comparación con alabeos medidos, sin la cual no hay predicción validada; (6) las tensiones residuales de la cavidad (el cuerpo parte sin tensión en el estado caliente).
 
 ## Primeros pasos de la nueva sesión
 
 1. Leer este archivo, `docs/ESTADO.md` y la fase 6 de `docs/PLAN_3D.md`; correr la suite completa para la línea base.
-2. Fase 5 (continuar): piezas CAD (malla de volumen y correspondencia con las pieles), historia de solidificación, PVT de la matriz; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.
+2. Fase 5 (continuar): dos caras del molde distintas en una pieza, historia de solidificación, PVT de la matriz, validación con datos medidos; empaque dentro del ciclo con molde y a través de la red, el cuaderno de la carcasa con `cold=True` y orientación; hechas las fases 0, 1, 2, 3, 4 y una primera parte de la 5.

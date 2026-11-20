@@ -347,6 +347,8 @@ python Test/test_cooling.py            # Inyeccion fase 4c: canales de refrigera
 python Test/test_elasticity.py        # Inyeccion fase 5a: solido elastico 3D con deformacion inicial (parche, placa libre sin tension, placa sujeta, bimetal de Timoshenko) (4)
 python Test/test_warpage.py           # Inyeccion fase 5b: alabeo de una placa desde T(z) (enfriamiento de dos caras, contraccion PVT, curvatura frente a la formula, cadena completa) (4)
 python Test/test_micromechanics.py   # Inyeccion fase 5c: fibras anisotropas (Eshelby, Mori-Tanaka, promedio de orientacion, contraccion Rosen-Hashin, laminado en el solido) (6)
+python Test/test_part_warpage.py     # Inyeccion fase 5d: alabeo de piezas CAD (punto mas cercano en las pieles, contraccion uniforme sin tension en la caja con nervio, placa STEP, enfriamiento de paredes finas) (4)
+python examples/Example_Warpage_Box_STEP.py   # llenado con canal frio y fibras, enfriamiento y alabeo de la caja con nervio desde su STEP (3 min)
 python Test/test_3d_turbulence.py        # 3D fase 5: distancia a la pared, canal SA/SST 3D = 2D y DNS, tangente, conducto cuadrado (4)
 python Test/test_3d_viscoelastic.py      # 3D fase 4: ecuacion de b en 3D, homogeneos frente a solve_ivp, tangente, 3D = 2D (tambien no isotermo, difusion, modos PTT), conducto, bloques (7)
 python Test/test_3d_polymer.py           # 3D fase 3: leyes, Cross-WLF + calor, compresible, deslizamiento (3D = 2D), tangente, dado ancho (7)

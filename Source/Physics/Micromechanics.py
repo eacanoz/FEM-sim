@@ -33,15 +33,16 @@ def identity4():
     return 0.5 * (np.einsum('ik,jl->ijkl', _I3, _I3) + np.einsum('il,jk->ijkl', _I3, _I3))
 
 
+_PI, _PJ = np.array([p[0] for p in _PAIRS]), np.array([p[1] for p in _PAIRS])
+
+
 def to_mandel(T):
 
-    """The 6 x 6 of a tensor with the minor symmetries in the orthonormal (Mandel) basis, where the double contraction is the matrix product."""
+    """The 6 x 6 of a tensor with the minor symmetries in the orthonormal (Mandel) basis, where the double contraction is the matrix product (T may have
+    leading batch dimensions: (..., 3, 3, 3, 3) gives (..., 6, 6))."""
 
-    M = np.empty((6, 6))
-    for a, (i, j) in enumerate(_PAIRS):
-        for b, (k, l) in enumerate(_PAIRS):
-            M[a, b] = _SQ[a] * _SQ[b] * T[i, j, k, l]
-    return M
+    T = np.asarray(T)
+    return _SQ[:, None] * _SQ[None, :] * T[..., _PI[:, None], _PJ[:, None], _PI[None, :], _PJ[None, :]]
 
 
 def from_mandel(M):
@@ -59,7 +60,8 @@ def to_voigt(C):
 
     """The stiffness 6 x 6 (engineering shears) of a stiffness tensor: C_V[a, b] = C_ijkl of the representative pairs."""
 
-    return np.array([[C[i, j, k, l] for (k, l) in _PAIRS] for (i, j) in _PAIRS])
+    C = np.asarray(C)
+    return C[..., _PI[:, None], _PJ[:, None], _PI[None, :], _PJ[None, :]]
 
 
 def from_voigt(CV):
@@ -147,10 +149,12 @@ def orientation_average(C_ud, A, A4):
     the transversely isotropic C_ud (axis 1), exact when A and A4 are the moments of the distribution."""
 
     d = _I3
+    A, A4 = np.asarray(A, dtype=float), np.asarray(A4, dtype=float)
     C11, C22, C12, C23, C66 = C_ud[0, 0, 0, 0], C_ud[1, 1, 1, 1], C_ud[0, 0, 1, 1], C_ud[1, 1, 2, 2], C_ud[0, 1, 0, 1]
     B1, B2, B3, B4, B5 = C11 + C22 - 2 * C12 - 4 * C66, C12 - C23, C66 + (C23 - C22) / 2, C23, (C22 - C23) / 2
-    return (B1 * A4 + B2 * (np.einsum('ij,kl->ijkl', A, d) + np.einsum('ij,kl->ijkl', d, A))
-            + B3 * (np.einsum('ik,jl->ijkl', A, d) + np.einsum('il,jk->ijkl', A, d) + np.einsum('jl,ik->ijkl', A, d) + np.einsum('jk,il->ijkl', A, d))
+    return (B1 * A4 + B2 * (np.einsum('...ij,kl->...ijkl', A, d) + np.einsum('ij,...kl->...ijkl', d, A))
+            + B3 * (np.einsum('...ik,jl->...ijkl', A, d) + np.einsum('...il,jk->...ijkl', A, d) + np.einsum('...jl,ik->...ijkl', A, d)
+                    + np.einsum('...jk,il->...ijkl', A, d))
             + B4 * np.einsum('ij,kl->ijkl', d, d) + B5 * (np.einsum('ik,jl->ijkl', d, d) + np.einsum('il,jk->ijkl', d, d)))
 
 
@@ -189,3 +193,27 @@ def oriented_material(E_m, nu_m, E_f, nu_f, c, aspect, eps_m, eps_f, A, A4):
     for a, (i, j) in enumerate(_PAIRS):
         e[i, j] = e[j, i] = e_bar[a] / _SQ[a]
     return to_voigt(C_bar), strain_to_voigt(e)
+
+
+def oriented_materials(E_m, nu_m, E_f, nu_f, c, aspect, eps_m, eps_f, A, closure=None):
+
+    """oriented_material for many points at once: the orientation tensors A (..., 3, 3) and the matrix strains eps_m (...), the same fibre. Returns the
+    stiffness (..., 6, 6) and the eigenstrain (..., 6) (Voigt, engineering shears). The unidirectional composite is computed once (its eigenstrain is
+    linear in the strains of the two phases)."""
+
+    from Source.Physics.FiberOrientation import closure_hybrid
+    closure = closure_hybrid if closure is None else closure
+    A = np.asarray(A, dtype=float)
+    eps_m = np.asarray(eps_m, dtype=float)
+    C_ud = mori_tanaka_ud(E_m, nu_m, E_f, nu_f, c, aspect)
+    uL, uT = shrinkage_ud(E_m, nu_m, E_f, nu_f, c, aspect, 1.0, 0.0)
+    vL, vT = shrinkage_ud(E_m, nu_m, E_f, nu_f, c, aspect, 0.0, 1.0)
+    e_L, e_T = eps_m * uL + eps_f * vL, eps_m * uT + eps_f * vT
+    b_L = C_ud[0, 0, 0, 0] * e_L + (C_ud[0, 0, 1, 1] + C_ud[0, 0, 2, 2]) * e_T
+    b_T = C_ud[1, 1, 0, 0] * e_L + (C_ud[1, 1, 1, 1] + C_ud[1, 1, 2, 2]) * e_T
+    beta = b_T[..., None, None] * _I3 + (b_L - b_T)[..., None, None] * A
+    C_bar = orientation_average(C_ud, A, closure(A))
+    M = to_mandel(C_bar)
+    rhs = beta[..., _PI, _PJ] * _SQ
+    e = np.linalg.solve(M, rhs[..., None])[..., 0] * _SQ                              # Mandel to engineering shears: gamma = sqrt(2) e_M
+    return to_voigt(C_bar), e

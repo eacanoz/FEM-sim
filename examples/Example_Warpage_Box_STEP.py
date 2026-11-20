@@ -1,0 +1,110 @@
+"""Warpage of a part from a STEP: the open box with a rib (90 x 56 x 18 mm, base 2 mm, walls 1.5 mm, rib 1 mm) of Example_Filling_Box_STEP.py, filled through a
+cold runner with a glass-fibre grade, cooled to the ejection and freed to cool to room temperature.
+
+1. Filling on the two skins of the solid (DualDomain, HeleShawFilling.from_dual_domain), non-isothermal, with a cold runner and the orientation of the
+   fibres (Folgar-Tucker, r = 20, C_I = 0.01: illustrative values, not fitted to the material).
+2. Cooling of the columns of every node, mirrored across the midplane, with both faces at the mold temperature until the hottest core is at the ejection
+   temperature (PartWarpage.cool_to_ejection): the thin walls end colder than the thick ones.
+3. The solid of the same STEP in tetrahedra (tet10), with in every point the stiffness and the shrinkage of its layer: Mori-Tanaka and the orientation average
+   of the fibres of the cell, and the PVT strain of the polymer between its temperature and 25 C (the PVT of the file is that of the filled grade, not of the
+   matrix: the contraction is overestimated).
+4. The free body: displacements (warpage), and the same with isotropic material for comparison. Writes Warpage_Box_STEP.vtu (the volume mesh with the displacement,
+   its von Mises stress and the deformed shape for ParaView).
+
+Run from the project root:  python -u examples/Example_Warpage_Box_STEP.py        (about 6 min; the filling is 2.5 of them)
+"""
+
+import os
+import sys
+import time
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+
+import gmsh
+import numpy as np
+
+from Source.Material import material
+from Source.Pre_processing.DualDomain import DualDomain
+from Source.Physics.HeleShaw import HeleShawFilling
+from Source.Physics.FiberOrientation import FolgarTucker
+from Source.Physics.Runners import RunnerSystem
+from Source.Physics.PartWarpage import PartWarpage, cool_to_ejection, volume_mesh_from_step
+from Source.Physics.Elasticity import von_mises
+from Source.Post_processing.VTK import write_vtu
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resultados_vtk")
+os.makedirs(OUT, exist_ok=True)
+STEP = os.path.join(OUT, "caja_inyeccion.step")
+LX, LY, LZ = 90.0, 56.0, 18.0
+RIB_Y, RIB_X0, RIB_X1, RIB_H = 28.0, 20.0, 70.0, 10.0
+H_BASE, H_WALL, H_RIB = 2.0, 1.5, 1.0
+T_MELT, T_MOLD, HTC, T_EJECT, T_ROOM = 230.0, 50.0, 5000.0, 130.0, 25.0
+FILL_TIME = 0.6
+E_M, NU_M, E_F, NU_F, FIBER_VOLUME = 1.5e9, 0.40, 72e9, 0.22, 0.13        # PP and glass (30 % by weight); illustrative
+
+mat = material.from_file('POLYFORT_FPP30GFC_K1079')
+T_NOFLOW = mat.pvt.b['b5'] - 273.15
+
+# the solid
+gmsh.initialize()
+gmsh.option.setNumber("General.Terminal", 0)
+try:
+    occ = gmsh.model.occ
+    w, b = H_WALL / 2, H_BASE / 2
+    outer = occ.addBox(-w, -w, -b, LX + 2 * w, LY + 2 * w, LZ + b)
+    inner = occ.addBox(w, w, b, LX - 2 * w, LY - 2 * w, LZ)
+    box, _ = occ.cut([(3, outer)], [(3, inner)])
+    rib = occ.addBox(RIB_X0, RIB_Y - H_RIB / 2, b, RIB_X1 - RIB_X0, H_RIB, RIB_H - b)
+    occ.fuse(box, [(3, rib)])
+    occ.synchronize()
+    gmsh.write(STEP)
+finally:
+    gmsh.finalize()
+
+# 1. the filling
+dual = DualDomain.from_step(STEP, size=3.5, curvature=0, scale=1e-3)
+fill = HeleShawFilling.from_dual_domain(dual, mat.viscosity_law, T=T_MELT)
+fill.setThermal(T_MELT, T_MOLD, mat.rho, mat.Cp, mat.k, htc=HTC, T_noflow=T_NOFLOW, cells=10)
+volume = float(fill.volume.sum())
+P = np.array([45.0, 14.0, -1.0]) * 1e-3
+rs = RunnerSystem()
+nozzle = rs.addNode(P + 26.5e-3 * np.array([0.0, 0.0, -1.0]))
+end = rs.addSegment(nozzle, P + 1.5e-3 * np.array([0.0, 0.0, -1.0]), 6e-3, divisions=8)
+rs.addGate(end, tuple(P), 3e-3, 1.5e-3)
+rs.setInlet(nozzle, volume / FILL_TIME)
+fill.addRunners(rs, cold=True, T_wall=T_MOLD, htc=HTC)
+fill.setFibers(FolgarTucker(20.0, 0.01, max_strain=0.2))
+t0 = time.perf_counter()
+fill.fill(progress=True, every=60, batch=0.1)
+print(f"cavity {volume * 1e6:.2f} cm3 filled at t = {fill.time:.3f} s in {time.perf_counter() - t0:.0f} s; frozen layer {fill.frozen_fraction().mean():.1%}", flush=True)
+
+# 2. cooling to the ejection
+edges = fill.thermal['edges']
+t0 = time.perf_counter()
+mesh = volume_mesh_from_step(STEP, 2.0)
+part = PartWarpage(dual, mesh)
+h_node = part.node_thickness()
+T_eject_cols, t_cool = cool_to_ejection(fill.T, edges, h_node, mat.rho * mat.Cp, mat.k, T_MOLD, T_EJECT, htc=HTC)
+print(f"cooled {t_cool:.1f} s to a core of {T_EJECT:.0f} C: the coldest core {T_eject_cols[:, 0].min():.0f} C (thin walls), mean {T_eject_cols[:, 0].mean():.0f} C", flush=True)
+
+# 3 and 4. the solid and its warpage
+part.locate()
+print(f"volume mesh: {mesh.getNoN()} nodes, {mesh.getNoE()} tetrahedra ({time.perf_counter() - t0:.0f} s)", flush=True)
+results = {}
+for name, c, A in (('with fibres', FIBER_VOLUME, fill.orientation()), ('isotropic', 0.0, None)):
+    part.set_material(T_eject_cols, edges, mat.pvt, E_M, NU_M, E_F, NU_F, c=c, aspect=20.0, A_cells=A, T_room=T_ROOM)
+    t0 = time.perf_counter()
+    u = part.solve().copy()
+    X = part.solid.disc.node_xy
+    base = np.abs(X[:, 2] + H_BASE / 2 * 1e-3) < 1e-6                                          # the lower face of the base
+    plane = np.column_stack([np.ones(base.sum()), X[base, 0], X[base, 1]])
+    fit = np.linalg.lstsq(plane, u[base, 2], rcond=None)[0]
+    bow = u[base, 2] - plane @ fit                                                           # the base without its tilt
+    sigma = part.solid.nodal(von_mises(part.solid.stress()))
+    results[name] = (u, sigma)
+    print(f"{name}: largest displacement {np.linalg.norm(u, axis=1).max() * 1e3:.3f} mm; the lower face of the base, without its tilt, spans "
+          f"{(bow.max() - bow.min()) * 1e3:.3f} mm; von Mises up to {sigma.max() / 1e6:.1f} MPa ({time.perf_counter() - t0:.0f} s)", flush=True)
+
+u, sigma = results['with fibres']
+write_vtu(os.path.join(OUT, "Warpage_Box_STEP.vtu"), mesh, {'displacement': u, 'von_mises': sigma, 'displacement_isotropic': results['isotropic'][0]}, binary=True)
+print("wrote Warpage_Box_STEP.vtu")

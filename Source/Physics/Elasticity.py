@@ -6,7 +6,7 @@
 #     div sigma = 0,    sigma = C (eps(u) - eps*),    eps(u) = sym grad u,
 #
 # solved on any 3D mesh of the library (tet4, tet10, hex8, hex27; a bending plate needs the quadratic ones: linear tetrahedra and hexahedra lock)
-# with the stiffness C a 6 x 6 matrix in Voigt order (xx, yy, zz, xy, xz, yz; engineering shears) that may change from element to element
+# with the stiffness C a 6 x 6 matrix in Voigt order (xx, yy, zz, xy, xz, yz; engineering shears) that may change from element to element or point to point
 # (the orientation of the fibres changes it), and eps* the same six components. The unknowns are ordered by node, then component
 # (u_x, u_y, u_z of node 0, ...). A free body is held by the rigid modes: no displacement of its centroid and no rotation about it
 # (Lagrange multipliers: the loads of an eigenstrain are self-equilibrated, so nothing reacts). SI units.
@@ -64,12 +64,7 @@ class Elasticity:
             if E is None or nu is None:
                 raise ValueError("Elasticity: dar la rigidez C (6x6) o E y nu.")
             C = isotropic_stiffness(E, nu)
-        C = np.asarray(C, dtype=float)
-        if C.shape == (6, 6):
-            C = np.broadcast_to(C, (self.nel, 6, 6))
-        if C.shape != (self.nel, 6, 6):
-            raise ValueError("La rigidez debe ser (6, 6) o (nel, 6, 6).")
-        self.C = C
+        self.C = self._stiffness_array(C)
         self.dofs = (3 * d.conn[:, :, None] + np.arange(3)).reshape(self.nel, 3 * self.nne)       # node-major
         self.Bm = self._strain_matrix()
         self.eps_star = np.zeros((self.nel, self.ngp, 6))
@@ -95,22 +90,30 @@ class Elasticity:
     def stiffness(self):
         if self._K is None:
             w = self.disc.detJw
-            Ke = np.einsum('eg,egai,eab,egbj->eij', w, self.Bm, self.C, self.Bm, optimize=True)
+            Ke = np.einsum('eg,egai,egab,egbj->eij', w, self.Bm, self.C, self.Bm, optimize=True)
             rows = np.repeat(self.dofs, 3 * self.nne, axis=1).ravel()
             cols = np.tile(self.dofs, (1, 3 * self.nne)).ravel()
             self._K = sp.csr_matrix((Ke.ravel(), (rows, cols)), shape=(3 * self.n, 3 * self.n))
         return self._K
 
-    def set_stiffness(self, C):
+    def _stiffness_array(self, C):
 
-        """Changes the stiffness: (6, 6) or (nel, 6, 6) (the matrix of the system is built again)."""
+        """The stiffness as (nel, ngp, 6, 6): from (6, 6), per element (nel, 6, 6) or per Gauss point (nel, ngp, 6, 6)."""
 
         C = np.asarray(C, dtype=float)
         if C.shape == (6, 6):
-            C = np.broadcast_to(C, (self.nel, 6, 6))
-        if C.shape != (self.nel, 6, 6):
-            raise ValueError("La rigidez debe ser (6, 6) o (nel, 6, 6).")
-        self.C = C
+            return np.broadcast_to(C, (self.nel, self.ngp, 6, 6))
+        if C.shape == (self.nel, 6, 6):
+            return np.broadcast_to(C[:, None], (self.nel, self.ngp, 6, 6))
+        if C.shape == (self.nel, self.ngp, 6, 6):
+            return C
+        raise ValueError("La rigidez debe ser (6, 6), (nel, 6, 6) o (nel, ngp, 6, 6).")
+
+    def set_stiffness(self, C):
+
+        """Changes the stiffness: (6, 6), per element (nel, 6, 6) or per Gauss point (nel, ngp, 6, 6) (the matrix of the system is built again)."""
+
+        self.C = self._stiffness_array(C)
         self._K = None
         self.u = None
 
@@ -150,7 +153,7 @@ class Elasticity:
         """The load vector of the eigenstrain, integral B^T C eps*."""
 
         w = self.disc.detJw
-        fe = np.einsum('eg,egai,eab,egb->ei', w, self.Bm, self.C, self.eps_star, optimize=True)
+        fe = np.einsum('eg,egai,egab,egb->ei', w, self.Bm, self.C, self.eps_star, optimize=True)
         f = np.zeros(3 * self.n)
         np.add.at(f, self.dofs.ravel(), fe.ravel())
         return f
@@ -229,7 +232,7 @@ class Elasticity:
 
         """Stresses C (eps - eps*) at the Gauss points (nel, ngp, 6)."""
 
-        return np.einsum('eab,egb->ega', self.C, self.strain(u) - self.eps_star)
+        return np.einsum('egab,egb->ega', self.C, self.strain(u) - self.eps_star)
 
     def nodal(self, values):
 
@@ -242,4 +245,4 @@ class Elasticity:
         """Elastic strain energy 1/2 integral (eps - eps*) : C : (eps - eps*) [J]."""
 
         e = self.strain(u) - self.eps_star
-        return 0.5 * float(np.einsum('eg,ega,eab,egb->', self.disc.detJw, e, self.C, e))
+        return 0.5 * float(np.einsum('eg,ega,egab,egb->', self.disc.detJw, e, self.C, e))
