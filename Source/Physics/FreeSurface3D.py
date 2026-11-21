@@ -9,7 +9,8 @@
 #   3. moves the nodes downstream of the lip in the plane of the section: a node at the angle theta and the distance r from the centre of the
 #      section moves like the surface at that angle (the displacement of the surface columns, interpolated in theta) times r / r_surface(theta),
 #      which keeps the mesh valid for moderate swell (the 3D form of t -> t h_new / h_old of the 2D code), and the discretization is built
-#      again (Model.moveNodes),
+#      again (Model.moveNodes). With motion='elastic' or 'laplace' (Source/Simulation/MeshMotion.py) the displacement of the surface is
+#      instead propagated into the extrudate by a pseudo-solid or Laplace solve, which holds larger swells,
 #
 # with relaxation, until the surface stops changing. The section must be star-shaped around the centre. The flow physics needs nothing else:
 # any fluid of the code (Newtonian, generalized Newtonian, viscoelastic, non-isothermal). No surface tension or gravity.
@@ -18,18 +19,21 @@ import time
 
 import numpy as np
 
+from Source.Simulation.MeshMotion import MeshMotion
 from Source.logger_config import sim_logger
 
 
 class FreeSurface3D:
 
-    def __init__(self, model, faces, lip, along=0, relaxation=1.0, center=(0.0, 0.0)):
+    def __init__(self, model, faces, lip, along=0, relaxation=1.0, center=(0.0, 0.0), motion=None, motion_steps=1):
 
         """model: a 3D model solved by model.solve() with its own configuration. faces: the faces of the free surface (mesh.boundary_faces),
         a straight prism at the start whose nodes form columns along the flow (a mesh extruded along it). lip: the coordinate s0 of the lip of
         the die, where the surface starts. along: the axis of the flow (0 x, 1 y, 2 z). relaxation: fraction of the update of the surface.
         center: the point of the section (the other two axes, in order) that is the centre of the star-shaped section: the axis of a round
-        die, or the corner of the quarter that symmetry planes leave."""
+        die, or the corner of the quarter that symmetry planes leave. motion: None (nodes moved in proportion, by angle), 'elastic' or 'laplace', or
+        a MeshMotion on this mesh: the interior follows the surface by that solve (the die is held; the planes through the centre and the end
+        plane of the extrudate are held in their normal component only). motion_steps: increments of every move (an integer, or 'auto': MeshMotion chooses them)."""
 
         if getattr(model, '_PD', 3) != 3:
             raise ValueError("FreeSurface3D es para modelos 3D; en 2D use FreeSurface.")
@@ -89,6 +93,15 @@ class FreeSurface3D:
         self._theta_in = theta_in
         self._factor = np.where(r_in > 0, r_in / np.where(r_surface > 0, r_surface, 1.0), 0.0)
         self.history = []
+        self.motion = None
+        self.motion_steps = motion_steps if motion_steps == 'auto' else int(motion_steps)
+        if motion is not None:
+            self.motion = MeshMotion(model.mesh, method=motion) if isinstance(motion, str) else motion
+            ref, a, tol = self.motion.reference, self.along, 1e-8 * scale
+            self.motion.fix_where(lambda x: x[:, a] <= self.s0 + tol)                                  # the die does not move
+            for i, axis in enumerate(self.cross):                                                      # planes through the centre: slide in them
+                self.motion.fix_where(lambda x, axis=axis, i=i: np.abs(x[:, axis] - self.center[i]) < tol, components=axis)
+            self.motion.fix_where(lambda x: x[:, a] >= x[:, a].max() - tol, components=a)              # the end plane
 
     def _xyz(self):
         return np.array([node.coor[:3] for node in self.model.mesh.NL], dtype=float)
@@ -195,6 +208,12 @@ class FreeSurface3D:
         """Moves the surface columns to the given displacement from the start (a list like displacement()), and the nodes downstream of the lip
         in the plane of the section in proportion (angle interpolated, linear in the distance to the centre)."""
 
+        if self.motion is not None:
+            nodes = np.concatenate(self.columns)
+            shift = np.zeros((len(nodes), 3))
+            shift[:, self.cross] = np.vstack(displacement)
+            self.model.moveNodes(self.motion.move(nodes, shift, steps=self.motion_steps))
+            return
         xyz = self.reference.copy()
         n_columns = len(self.columns)
         levels = np.zeros((n_columns, len(self._level_s), 2))

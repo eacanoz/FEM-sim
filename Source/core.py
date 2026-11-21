@@ -86,6 +86,7 @@ class Model(object):
         self._geometry = None      # Discretization, built on first use by the vectorized path
         self._layout = None        # DofLayout of the physics fields
         self._system_cache = None  # System, rebuilt at the start of every solve()
+        self.mesh_velocity = None  # nodal velocity of the mesh (n_nodes, dim) of an ALE step: the convection uses u - w (moveNodes with dt)
 
     @property
     def mesh(self):
@@ -139,14 +140,24 @@ class Model(object):
 
         return self._geometry
 
-    def moveNodes(self, xy):
+    def moveNodes(self, xy, dt=None):
 
         """New coordinates of the nodes (n_nodes, dim), for a domain that changes shape (FreeSurface): the topology, the boundary
-        groups and the conditions stay, and the discretization is built again on the next solve. The fields keep their nodal values."""
+        groups and the conditions stay, and the discretization is built again on the next solve. The fields keep their nodal values.
+
+        dt: the time that the move takes, in a transient (ALE) study: the mesh velocity w = (new - old) / dt is kept in mesh_velocity,
+        and the convection of the physics that supports it (the flow) uses u - w in the next solve. Without dt the mesh velocity is cleared
+        (a steady move, or a mesh that is not moving)."""
 
         xy = np.asarray(xy, dtype=float)
         if xy.shape != (self._mesh.getNoN(), self._PD):
             raise ValueError(f"Se esperaban {self._mesh.getNoN()} x {self._PD} coordenadas.")
+        if dt is not None:
+            if not dt > 0:
+                raise ValueError("dt debe ser positivo.")
+            self.mesh_velocity = (xy - np.array(self._mesh.coords[:, :self._PD])) / float(dt)
+        else:
+            self.mesh_velocity = None
         for node, c in zip(self._mesh.NL, xy):
             node.coor = tuple(float(v) for v in c)
         self._geometry = None

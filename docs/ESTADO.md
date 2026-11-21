@@ -490,6 +490,18 @@ Lo que sigue pendiente:
     abiertas. Se comprueba el límite newtoniano, que el efecto a Wi bajo es lineal y la tendencia publicada (mínimo a Wi > 0, luego aumento).
   - Mover nodos solo en la dirección transversal sirve para hinchamientos moderados; sin remallado, tensión superficial ni gravedad. El
     no isotermo con superficie libre no se ha probado.
+  - `motion='elastic'|'laplace'` (`Source/Simulation/MeshMotion.py`, `docs/fisicas/malla_movil.md`) propaga el desplazamiento de la superficie por un
+    pseudo-sólido o un Laplace en lugar del mapa proporcional: mismo hinchamiento (0.5 %) y malla válida; plan en `docs/PLAN_MALLA_MOVIL.md`.
+- **ALE transitorio del flujo (`Source/Simulation/ALE.py`, `Model.moveNodes(xy, dt)`, `Model.mesh_velocity`):** la convección usa `u − w` (compilada y numpy);
+  `ale_march` avanza pasos de Euler implícito sobre una malla que se mueve. Invariancia de Galileo a 1e-15, flujo uniforme exacto con cualquier movimiento,
+  Taylor–Green sobre una malla que se deforma con error que baja con `dt` (sin `w`: 3.4e-2 constante). También el calor (y masa y turbulencia, que comparten el término) y la conformación viscoelástica, con Galileo a 1e-15; sin BDF2 ni Crank–Nicolson.
+- **Superficie libre transitoria con tensión superficial y gravedad (`Source/Physics/MovingFreeSurface.py`, `ff.addBC_FreeSurfaceEdges`):** fuerza de membrana en
+  la forma débil (plano, axisimétrico, 3D sin test), cinemática explícita, interior por `MeshMotion`, tensión superficial semi-implícita (estable para cualquier `dt`).
+  Presión de Laplace exacta (1e-5), oscilación de Rayleigh de cilindro y esfera a 0.3 %, onda estacionaria gravedad–capilar a 1.6 % (error del tiempo, primer orden).
+  Sin línea de contacto (extremos en simetría o pared a 90°), nodos solo por la normal.
+- **Remallado 2D y transferencia de campos (`Source/Pre_processing/Remesh.py`, `march_remeshing`):** malla nueva desde el contorno actual por los grupos con nombre,
+  interpolación de los campos, disparo por calidad (`scaled_jacobian`) o cada N pasos. Gota de Rayleigh con 4 remallados: 2.4430 frente a 2.4495 (0.27 %), área a 3e-5.
+  Sin 3D, sin transferencia conservativa.
 - **Viscoelástico no isotermo (`ve.setTemperatureShift`, `ve.setViscousHeating`):** λ y μ_p con a_T(T) (`Rheology.wlf_shift`, `arrhenius_shift`;
   `Fitting.fit_wlf` da C1 y C2), G constante; el calentamiento es `fraction` · τ : ∇u (1: elasticidad entrópica). El solvente lleva su ley en T y
   `flow.setViscousHeating` aparte. Sin desplazamiento vertical (ρT / ρ_ref T_ref = 1); `inelasticEquivalent` no lo incluye. Reómetro capilar

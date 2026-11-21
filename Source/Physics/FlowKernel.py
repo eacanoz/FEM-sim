@@ -101,6 +101,8 @@ def build(flags, law):
             mu_tau = _mu(flags, law, g2_tau, jnp.einsum('gj,ejk->egk', N, Fv_tau), mu_const)
         else:
             u_tau, mu_tau = frozen(u), frozen(mu)
+        if flags['ale']:                                       # the fluid crosses the moving mesh at u - w
+            u_tau = u_tau - geo['wm']
         speed = jnp.sqrt(jnp.sum(u_tau ** 2, axis=-1)) if flags['inertia'] else jnp.zeros(w.shape)
         h_tau = flags['tau_scale'] * geo['h'][:, None]
         tau = 1.0 / jnp.sqrt((12.0 * mu_tau / h_tau ** 2) ** 2 + (2.0 * rho * speed / h_tau) ** 2)
@@ -126,6 +128,8 @@ def build(flags, law):
 
         if flags['inertia']:
             carrier = u if flags['newton'] else frozen(u)          # Picard: the convecting velocity is not derived
+            if flags['ale']:
+                carrier = carrier - geo['wm']                      # relative to the mesh, whose velocity is data
             conv = rho[..., None] * jnp.einsum('egb,egab->ega', carrier, G)
             RM_space = RM_space + conv
             uB = jnp.einsum('egb,egib->egi', carrier, B)
@@ -171,7 +175,8 @@ def build(flags, law):
     def as_mesh(geo):
         return {name: value if name == 'N' else value[None] for name, value in geo.items()}
 
-    geo_axes = {name: None if name == 'N' else 0 for name in ('N', 'B', 'w', 'h') + (('radius', 'hoop') if axi else ())}
+    geo_axes = {name: None if name == 'N' else 0 for name in ('N', 'B', 'w', 'h') + (('radius', 'hoop') if axi else ())
+                + (('wm',) if flags['ale'] else ())}
 
     def element_residual(U, P, Fv, phi, geo, U_tau, Fv_tau, alpha, beta, divs, old, f, mu_const, rho, c_s, c_p, buoyancy):
         values, weights = residual(as_mesh(geo), U[None], P[None], Fv[None], phi[None], U_tau[None], Fv_tau[None], alpha,
@@ -214,6 +219,9 @@ class CompiledFlowResidual:
         if axi:
             self.geo['radius'] = jnp.asarray(disc.radius)
             self.geo['hoop'] = jnp.asarray(disc.hoop)
+        w_mesh = term._mesh_velocity_at_gauss()
+        if w_mesh is not None:                                   # ALE: velocity of the mesh at the Gauss points
+            self.geo['wm'] = jnp.asarray(w_mesh)
 
         self.ru = layout.element_dofs(disc.conn, 'u')
         self.rp = layout.element_dofs(disc.conn, 'p')
@@ -244,7 +252,7 @@ class CompiledFlowResidual:
                  'newton': bool(term.newton), 'heating': term.heating is not None, 'n_buoyancy': len(term.buoyancy),
                  'tau_scale': float(term.tau_scale), 'tau_state': term.tau_state is not None,
                  'hoop_divergence': axi and term.law is not None and term.Q is not None,
-                 'time': time, 'supg_weight': 0.0 if old_level else 1.0}
+                 'time': time, 'supg_weight': 0.0 if old_level else 1.0, 'ale': 'wm' in self.geo}
         key = (id(self.law), tuple(sorted(flags.items())))
 
         if key not in _COMPILED:

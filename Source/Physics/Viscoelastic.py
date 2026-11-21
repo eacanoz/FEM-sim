@@ -159,7 +159,7 @@ def conformation_rate(b, L, hoop, lam, alpha, constitutive='giesekus'):
     return jnp.concatenate([plane, jnp.array([hoop * b[3] - 0.5 / lam * relaxation_t / b[3]])])
 
 
-def conformation_law(mu, lam, alpha, nc, devss=False, constitutive='giesekus', shift=None, heating=0.0):
+def conformation_law(mu, lam, alpha, nc, devss=False, constitutive='giesekus', shift=None, heating=0.0, ale=False):
 
     """Pointwise law of a mode for GradientLawTerm.
 
@@ -167,6 +167,7 @@ def conformation_law(mu, lam, alpha, nc, devss=False, constitutive='giesekus', s
     heating) T (1) and grad T (d), then the data at the Gauss points: tau_s, db/dt (nc), r, kappa, a given source s (nc). Outputs: for b
     a source (nc) and a flux (nc x d), for u a source (d) and a flux (d^2), with heating for T a source (1) and a flux (d).
     d = 3 for nc = 6 (3D), 2 otherwise. shift: a_T(T) multiplying lam; heating: the fraction of tau : grad u that goes into T.
+    ale: the data end with the velocity of the mesh w (d): b is carried at u - w (the hoop strain and the heating keep the velocity of the fluid).
     """
 
     d = 3 if nc == 6 else 2
@@ -186,8 +187,9 @@ def conformation_law(mu, lam, alpha, nc, devss=False, constitutive='giesekus', s
         source = w[data + 3 + nc:data + 3 + 2 * nc]
         lam_T = lam * shift(w[T_at]) if shift is not None else lam
 
-        residual = grad_b @ u - conformation_rate(b, L, u[0] / r, lam_T, alpha, constitutive) - source
-        supg = tau_s * jnp.outer(residual + b_t, u) + kappa * grad_b
+        carrier = u - w[data + 3 + 2 * nc:data + 3 + 2 * nc + d] if ale else u
+        residual = grad_b @ carrier - conformation_rate(b, L, u[0] / r, lam_T, alpha, constitutive) - source
+        supg = tau_s * jnp.outer(residual + b_t, carrier) + kappa * grad_b
 
         B = _matrix(b)
         stress = mu / lam * (B @ B - jnp.eye(d))                    # G (c - I): G = mu / lam does not shift
@@ -245,8 +247,9 @@ class ConformationTerm(GradientLawTerm):
     """The equation of b of one mode and its stress in the momentum equation, all through its pointwise law."""
 
     def __init__(self, system, law, field, nc, lam, devss=False, diffusion=0.0, where=None, source=None, temperature=None,
-                 heating=False, shift=None):
+                 heating=False, shift=None, mesh_velocity=None):
         inputs = [field, 'u', 'G'] if devss else [field, 'u']
+        self.mesh_velocity = None if mesh_velocity is None else np.asarray(mesh_velocity, dtype=float)    # nodal w of an ALE step
         super().__init__(system, law, inputs + ([temperature] if temperature else []), [field, 'u'] + ([temperature] if heating else []))
         self.field, self.nc, self.lam, self.diffusion = field, nc, lam, diffusion
         self.temperature, self.shift = temperature, shift
@@ -271,6 +274,9 @@ class ConformationTerm(GradientLawTerm):
         u = disc.interpolate(np.asarray(fields['u'], dtype=float))
         speed_field = fields['u'] if self.tau_state is None else layout.split(self.tau_state)['u']
         speed_u = disc.interpolate(np.asarray(speed_field, dtype=float))
+        w_mesh = None if self.mesh_velocity is None else np.matmul(disc.N, self.mesh_velocity[disc.conn])     # ALE: b is carried at u - w
+        if w_mesh is not None:
+            speed_u = speed_u - w_mesh
         lam = self.lam
         if self.shift is not None:                                   # tau_s with the local relaxation time, frozen like |u|
             state = fields if self.tau_state is None else layout.split(self.tau_state)
@@ -289,13 +295,14 @@ class ConformationTerm(GradientLawTerm):
             E = 0.5 * (G + np.swapaxes(G, -1, -2))
             kappa = self.diffusion * self._where * self._h ** 2 * (1.0 / self.lam + np.sqrt(2.0 * np.einsum('egab,egab->eg', E, E)))
 
-        self.gauss_inputs = np.concatenate([tau_s[..., None], b_t, r[..., None], kappa[..., None], self._source], axis=-1)
+        data = [tau_s[..., None], b_t, r[..., None], kappa[..., None], self._source] + ([] if w_mesh is None else [w_mesh])
+        self.gauss_inputs = np.concatenate(data, axis=-1)
 
         R, J = super().contribution(x, tangent)
 
         if tangent and time is not None:
             # db/dt in the SUPG flux: tau_s (u . grad N_i) alpha N_j, on each component
-            K = np.einsum('eg,egib,egb,gj->eij', disc.detJw * tau_s * time['alpha'], disc.B, u, disc.N)
+            K = np.einsum('eg,egib,egb,gj->eij', disc.detJw * tau_s * time['alpha'], disc.B, u if w_mesh is None else u - w_mesh, disc.N)
             K = np.einsum('eij,ac->eiajc', K, np.eye(nc)).reshape(nel, nne * nc, nne * nc)
             rows = layout.element_dofs(disc.conn, self.field)
             J = J + layout.scatter_matrix(K, rows, rows)
@@ -684,10 +691,12 @@ class ve(physics):
                 raise ValueError(f"El viscoelastico no isotermo usa el campo '{self.temperature}', que no existe en el modelo "
                                  "(Model(psc=[ff, ht, ve])).")
             shift, heating = self.shift, self.heating
-            law = cached_law(('conformation', mu, lam, alpha, self.nc, devss, self.constitutive, shift, heating),
-                             lambda: PointwiseLaw(conformation_law(mu, lam, alpha, self.nc, devss, self.constitutive, shift, heating)))
+            ale = model.mesh_velocity is not None
+            law = cached_law(('conformation', mu, lam, alpha, self.nc, devss, self.constitutive, shift, heating, ale),
+                             lambda: PointwiseLaw(conformation_law(mu, lam, alpha, self.nc, devss, self.constitutive, shift, heating, ale)))
             system.add_term(ConformationTerm(system, law, field, self.nc, lam, devss, self.diffusion, self.diffusion_where,
-                                             self.sources.get(m), self.temperature, bool(heating), shift))
+                                             self.sources.get(m), self.temperature, bool(heating), shift,
+                                             mesh_velocity=model.mesh_velocity))
 
             for edges in self.outlets:
                 system.add_term(PolymerTractionTerm(system, disc.facets(edges), field, mu, lam))

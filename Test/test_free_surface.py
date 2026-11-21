@@ -67,7 +67,7 @@ def extrusion_mesh(lip, far, L1, L2, axisymmetric=False, H=1.0):
         gmsh.finalize()
 
 
-def newtonian(axisymmetric, slip=False, lip=0.05, far=0.3):
+def newtonian(axisymmetric, slip=False, lip=0.05, far=0.3, motion=None, motion_steps=1):
     mesh = extrusion_mesh(lip, far, 10.0, 20.0, axisymmetric)
     model = Model(name='swell', dim=2, mesh=mesh, mat=material('X', miu=1.0, rho=1.0), psc=ff, axisymmetric=axisymmetric)
     flow = model.physics
@@ -81,7 +81,7 @@ def newtonian(axisymmetric, slip=False, lip=0.05, far=0.3):
     flow.addBC_SymmetryEdges(mesh.boundary_edges('axis'))
     flow.addBC_OutletEdges(mesh.boundary_edges('outlet'), 0.0)
     model.solverConfiguration(Study=StudyType.steady_state, Type=ProblemType.linear)
-    surface = FreeSurface(model, mesh.boundary_edges('surface'), lip=0.0, along=1 if axisymmetric else 0)
+    surface = FreeSurface(model, mesh.boundary_edges('surface'), lip=0.0, along=1 if axisymmetric else 0, motion=motion, motion_steps=motion_steps)
     converged = surface.solve(max_iterations=40, tol=1e-6)
     leak = flow.flowRate(mesh.boundary_edges('surface')) / -flow.flowRate(mesh.boundary_edges('inlet'))
     return surface, converged, leak, mesh
@@ -113,6 +113,25 @@ def test_newtonian_swell_on_a_coarse_mesh():
         assert abs(leak) < 3e-4
 
 
+def test_mesh_motion_gives_the_same_swell_with_a_valid_mesh():
+
+    """The surface displacement propagated by a pseudo-solid (or Laplace) solve instead of the proportional map: the same swell within 0.5 %
+    (plane and axisymmetric), the plug flow still does not swell, and no element is inverted."""
+
+    from Source.Simulation.MeshMotion import MeshMotion
+    for axisymmetric in (False, True):
+        base = newtonian(axisymmetric)[0].swell()
+        for method in ('elastic', 'laplace'):
+            surface, converged, leak, mesh = newtonian(axisymmetric, motion=method, motion_steps='auto' if method == 'elastic' else 1)
+            low, mean, bad = surface.motion.quality(mesh.coords[:, :2])
+            note(f"{'axisymmetric' if axisymmetric else 'plane'} {method}: swell {surface.swell():.5f} (proportional {base:.5f}), "
+                 f"{len(surface.history)} iterations, smallest Jacobian ratio {low:.3f}, inverted {bad}")
+            assert converged and bad == 0 and low > 0
+            assert abs(surface.swell() / base - 1) < 0.005
+    surface, converged, _, _ = newtonian(False, slip=True, motion='elastic')
+    assert converged and np.max(np.abs(surface.height()[1] - 1.0)) < 1e-9
+
+
 def test_the_surface_must_start_straight_at_the_lip():
 
     mesh = extrusion_mesh(0.2, 0.5, 2.0, 2.0)
@@ -126,7 +145,7 @@ def test_the_surface_must_start_straight_at_the_lip():
 
 
 if __name__ == "__main__":
-    tests = [test_plug_flow_does_not_swell, test_newtonian_swell_on_a_coarse_mesh, test_the_surface_must_start_straight_at_the_lip]
+    tests = [test_plug_flow_does_not_swell, test_newtonian_swell_on_a_coarse_mesh, test_mesh_motion_gives_the_same_swell_with_a_valid_mesh, test_the_surface_must_start_straight_at_the_lip]
     failed = 0
     for t in tests:
         note(f"start {t.__name__}")

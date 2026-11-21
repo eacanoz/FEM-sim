@@ -89,6 +89,8 @@ class ff(physics):
         self.density_options = {}
         self.grad_div = None                         # gamma of the grad-div term (setGradDiv)
         self.slip_walls = []                         # (edges, tangential component, law) (addBC_SlipLawEdges)
+        self.surface_tension = []                    # (edges, gamma) of the free surfaces with surface tension (addBC_FreeSurfaceEdges)
+        self.surface_tension_dt = None               # time step of the semi-implicit surface tension (MovingFreeSurface sets it): None, explicit
 
         # A quadratic mesh means Taylor-Hood: inf-sup stable, so without PSPG or the stress it needs
         self.taylor_hood = bool(ELEMENTS[element_type_of(model.mesh)].linear_subspace)
@@ -309,6 +311,11 @@ class ff(physics):
         if f is not None:
             system.add_vector(layout.scatter_vector(ops.vector_source(disc, f), ru))
 
+        for edges, gamma in self.surface_tension:
+            system.add_vector(self._surface_tension_force(disc, layout, edges, gamma))
+            if self.surface_tension_dt is not None:
+                system.add_matrix(self._surface_tension_matrix(disc, layout, edges, gamma * self.surface_tension_dt))
+
         has_density = np.any(np.asarray(self.rho) > 0)
         if has_density:
             system.add_mass(layout.scatter_matrix(ops.vector_mass(disc, self.rho), ru, ru))
@@ -353,7 +360,7 @@ class ff(physics):
             else:
                 Q = ops.gauss_stress_divergence(disc)
 
-        system.add_term(FlowTerm(system, self, f, V, Q))
+        system.add_term(FlowTerm(system, self, f, V, Q, mesh_velocity=model.mesh_velocity))
 
     def schur_diagonal(self, system, x):
 
@@ -564,6 +571,75 @@ class ff(physics):
             values = [0.0] * self.dim
             values[normal] = None
             self.addBC_VelocityEdges(edges, values)
+
+    def addBC_FreeSurfaceEdges(self, edges, gamma=0.0, pressure=0.0):
+
+        """A free surface: the traction on the fluid is -(pressure + gamma kappa) n, with n the outward normal, kappa = div_s n the mean curvature
+        (positive for a drop: the pressure inside is higher) and pressure that of the medium outside. The pressure term is a normal traction;
+        the surface tension is the force of a membrane of tension gamma (see _surface_tension_force) on the current geometry, so it must be
+        assembled again when the surface moves (MovingFreeSurface does it: the system is built at every solve).
+
+        The ends of the surface must lie on a symmetry plane or axis, or on a wall at 90 degrees: the contact line term gamma t . v of the
+        weak form is left out (it vanishes there). Without surface tension (gamma = 0) it is a normal traction with pressure."""
+
+        self.addBC_OutletEdges(edges, pressure, fully_developed=False)
+        if gamma:
+            self.surface_tension.append((list(edges), float(gamma)))
+
+    def _surface_tension_force(self, disc, layout, edges, gamma):
+
+        """Nodal force vector -gamma integral of div_s(N_i e_a) dA on the facets of the free surface, on the current geometry.
+
+        The weak form of the jump of traction gamma kappa n uses integral kappa n . v dA = integral div_s v dA (minus the term of the ends of the
+        surface), and div_s(N e_a) = e_a . grad_s N with grad_s N = J (J^T J)^-1 dN/dxi, J = dx/dxi of the facet (a line in 2D, a face in 3D); a
+        surface of revolution adds the hoop stretch N delta_{a r} / r to div_s. The force is inward for a convex surface."""
+
+        fs, Nf, grad_s = self._surface_gradients(disc, edges)
+
+        w = fs.detJw
+        force = np.einsum('fq,fqka->fka', w, grad_s)
+        if disc.axisymmetric:
+            r = np.maximum(fs.x[..., 0], 1e-300)
+            hoop = np.einsum('fq,qk->fk', w / r, Nf)                           # N_i / r times the area element r ds
+            force[:, :, 0] += hoop
+
+        rows = layout.element_dofs(fs.nodes, 'u')
+        return layout.scatter_vector(-gamma * force.reshape(len(fs.nodes), -1), rows)
+
+    @staticmethod
+    def _surface_gradients(disc, edges):
+
+        """The facets of the surface, their shape functions at the quadrature points and the surface gradient of each, (nf, nq, nnf, dim)."""
+
+        fs = disc.facets(edges)
+        facet = ELEMENTS[disc.element.facet_element]
+        points, _ = facet.quadrature(disc.order)
+        Nf, dNf = facet.shape(points)
+        coords = disc.node_xy[fs.nodes]                                        # (nf, nnf, dim)
+        J = np.einsum('fka,qkb->fqab', coords, dNf)                            # (nf, nq, dim, dim_f)
+        metric = np.einsum('fqab,fqac->fqbc', J, J)
+
+        return fs, Nf, np.einsum('fqab,fqbc,qkc->fqka', J, np.linalg.inv(metric), dNf)
+
+    def _surface_tension_matrix(self, disc, layout, edges, coefficient):
+
+        """coefficient * integral grad_s u : grad_s v dA (plus the hoop stretch u_r v_r / r^2 of a surface of revolution) on the facets of the free
+        surface: the semi-implicit surface tension of Bansch (2001) and Hysing (2007). With coefficient = gamma dt, it is the change of the force of the
+        membrane while the surface moves with the velocity of the step, taken implicitly: it makes the step stable for any dt (the explicit one
+        needs dt < sqrt(rho h^3 / (pi gamma))), and tends to zero with dt."""
+
+        fs, Nf, grad_s = self._surface_gradients(disc, edges)
+        nf, nq, nnf, dim = grad_s.shape
+        w = fs.detJw
+        K = coefficient * np.einsum('fq,fqia,fqja->fij', w, grad_s, grad_s)    # (nf, nnf, nnf), the same for every component
+        full = np.zeros((nf, nnf, dim, nnf, dim))
+        for c in range(dim):
+            full[:, :, c, :, c] = K
+        if disc.axisymmetric:
+            r = np.maximum(fs.x[..., 0], 1e-300)
+            full[:, :, 0, :, 0] += coefficient * np.einsum('fq,qi,qj->fij', w / r ** 2, Nf, Nf)
+        rows = layout.element_dofs(fs.nodes, 'u')
+        return layout.scatter_matrix(full.reshape(nf, nnf * dim, nnf * dim), rows, rows)
 
     def addBC_TractionEdges(self, edges, t):
 
@@ -807,9 +883,10 @@ class FlowTerm:
 
     compiled = True
 
-    def __init__(self, system, flow, f, V=None, Q=None):
+    def __init__(self, system, flow, f, V=None, Q=None, mesh_velocity=None):
 
         self.system = system
+        self.mesh_velocity = None if mesh_velocity is None else np.asarray(mesh_velocity, dtype=float)    # nodal w of an ALE step
         self.mu_const = flow.mu
         self.rho = flow.rho
         self.f = f
@@ -929,6 +1006,9 @@ class FlowTerm:
         state = x if self.tau_state is None else self.tau_state
         mu_tau = mu if self.tau_state is None else self.viscosity(state, False)[0]
         u_tau = u if self.tau_state is None else self._kinematics(state)[1]
+        w_mesh = self._mesh_velocity_at_gauss()
+        if w_mesh is not None:                                                    # ALE: the fluid crosses the moving mesh at u - w
+            u_tau = u_tau - w_mesh
         speed = np.linalg.norm(u_tau, axis=-1) if self.inertia else np.zeros(w.shape)
         rho = ops.at_gauss(disc, self.rho)
         time = self.system.time
@@ -1012,9 +1092,10 @@ class FlowTerm:
 
         dconv = None
         if self.inertia:
-            conv = rho[..., None] * np.einsum('egb,egab->ega', u, G)
+            u_c = u if w_mesh is None else u - w_mesh                             # convecting velocity (relative to the mesh)
+            conv = rho[..., None] * np.einsum('egb,egab->ega', u_c, G)
             RM_space = RM_space + conv
-            uB = np.einsum('egb,egib->egi', u, B)                                 # u . grad N_i
+            uB = np.einsum('egb,egib->egi', u_c, B)                               # (u - w) . grad N_i
             if tangent:
                 dconv = np.einsum('eg,ac,egj->egajc', rho, eye, uB)                # rho u . grad N_j (Picard part)
                 if self.newton:
@@ -1123,6 +1204,15 @@ class FlowTerm:
 
         return R, J
 
+    def _mesh_velocity_at_gauss(self):
+
+        """The mesh velocity w at the Gauss points (nel, ngp, dim), None if the mesh is not moving (no ALE)."""
+
+        if self.mesh_velocity is None:
+            return None
+        disc = self.system.disc
+        return np.matmul(disc.N, self.mesh_velocity[disc.conn])
+
     def _stress_tangent(self, dsig, dsigF, ru, rF):
 
         """Sparse d(sigma at the Gauss points)/dx (nel*ngp*dim*dim, ndof) from the local derivatives."""
@@ -1211,6 +1301,8 @@ class FlowTerm:
         for name, c, ref in self.buoyancy:
             value = value - (disc.interpolate(np.asarray(fields[name], dtype=float)) - ref)[..., None] * c
         if self.inertia:
-            value = value + ops.at_gauss(disc, self.rho)[..., None] * np.einsum('egb,egab->ega', u, G)
+            w_mesh = self._mesh_velocity_at_gauss()
+            u_c = u if w_mesh is None else u - w_mesh
+            value = value + ops.at_gauss(disc, self.rho)[..., None] * np.einsum('egb,egab->ega', u_c, G)
 
         return value

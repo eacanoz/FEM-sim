@@ -5,7 +5,8 @@
 #   2. integrates the kinematic condition dh/ds = u_t / u_s along the surface from the lip of the die, h(s0) = H, so that the
 #      surface becomes the streamline that leaves the lip (s: coordinate along the flow, t: across it, from the symmetry line),
 #   3. moves every node downstream of the lip across the flow, t -> t h_new(s) / h_old(s), which keeps the mesh valid for
-#      moderate swell, and the discretization is built again (Model.moveNodes),
+#      moderate swell, and the discretization is built again (Model.moveNodes). With motion='elastic' or 'laplace' (Source/Simulation/MeshMotion.py)
+#      the surface displacement is instead propagated into the extrudate by a pseudo-solid or Laplace solve, which holds larger swells,
 #
 # with relaxation, until h stops changing. The flow physics needs nothing else: any fluid of the code (Newtonian, generalized
 # Newtonian, viscoelastic, non-isothermal) and plane or axisymmetric flow. No surface tension or gravity.
@@ -16,16 +17,20 @@ import time
 
 import numpy as np
 
+from Source.Simulation.MeshMotion import MeshMotion
 from Source.logger_config import sim_logger
 
 
 class FreeSurface:
 
-    def __init__(self, model, edges, lip, along=0, relaxation=1.0):
+    def __init__(self, model, edges, lip, along=0, relaxation=1.0, motion=None, motion_steps=1):
 
         """model: solved by model.solve() with its own configuration. edges: the edges of the free surface, straight at
         t = H at the start (its nodes, midsides too, define h). lip: the coordinate s0 of the lip of the die, where the surface
-        starts. along: 0 if the flow goes along x (plane), 1 along y (axisymmetric, z). relaxation: fraction of the update of h."""
+        starts. along: 0 if the flow goes along x (plane), 1 along y (axisymmetric, z). relaxation: fraction of the update of h.
+        motion: None (nodes scaled across the flow, in proportion), 'elastic' or 'laplace', or a MeshMotion on this mesh: the interior follows
+        the surface by that solve (the die, the symmetry line and the end of the extrudate are held or slide as they must).
+        motion_steps: increments of every move (an integer, or 'auto': MeshMotion chooses them)."""
 
         self.model = model
         self.along, self.across = along, 1 - along
@@ -40,6 +45,15 @@ class FreeSurface:
         if abs(xy[self.nodes[0], self.along] - self.s0) > 1e-12 * max(1.0, abs(self.s0)):
             raise ValueError("La superficie libre debe empezar en el borde del dado (s = lip).")
         self.history = []
+        self.motion = None
+        self.motion_steps = motion_steps if motion_steps == 'auto' else int(motion_steps)
+        if motion is not None:
+            self.motion = MeshMotion(model.mesh, method=motion) if isinstance(motion, str) else motion
+            ref = self.motion.reference
+            scale = max(1.0, float(np.abs(ref).max()))
+            self.motion.fix_where(lambda x: x[:, self.along] <= self.s0 + 1e-9 * scale)               # the die does not move
+            self.motion.fix_where(lambda x: np.abs(x[:, self.across]) < 1e-9 * scale, components=self.across)    # symmetry line: it slides
+            self.motion.fix_where(lambda x: x[:, self.along] >= x[:, self.along].max() - 1e-9 * scale, components=self.along)  # end plane
 
     def _xy(self):
         return np.array(self.model.mesh.coords[:, :2])           # a copy: the caller moves the points
@@ -76,6 +90,11 @@ class FreeSurface:
 
         """Moves the surface to h = new and the nodes downstream of the lip across the flow in proportion."""
 
+        if self.motion is not None:
+            shift = np.zeros((len(self.nodes), 2))
+            shift[:, self.across] = new - self.motion.reference[self.nodes, self.across]
+            self.model.moveNodes(self.motion.move(self.nodes, shift, steps=self.motion_steps))
+            return
         s, h = self.height()
         xy = self._xy()
         down = xy[:, self.along] > self.s0

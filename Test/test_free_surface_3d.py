@@ -32,7 +32,7 @@ def note(text):
     print(f"   [{time.perf_counter() - START:6.1f} s] {text}", flush=True)
 
 
-def swell_case(section, size, slip=False, **kw):
+def swell_case(section, size, slip=False, motion=None, **kw):
 
     """Newtonian creeping flow (mu = 1) driven by the pressure 1 at the inlet and 0 at the outlet (the swell does not depend on the level),
     in the quarter die of extruded_die_mesh; returns the surface, whether it converged, the mesh and the model."""
@@ -57,7 +57,7 @@ def swell_case(section, size, slip=False, **kw):
     flow.addBC_OutletEdges(mesh.boundary_faces('outlet'), 0.0)
     model.solverConfiguration(Study=StudyType.steady_state, Type=ProblemType.linear)
     faces = [f for g in surfaces for f in mesh.boundary_faces(g)]
-    surface = FreeSurface3D(model, faces, lip=0.0, along=0)
+    surface = FreeSurface3D(model, faces, lip=0.0, along=0, motion=motion)
     return surface, mesh, model
 
 
@@ -115,6 +115,24 @@ def test_square_die_is_symmetric_in_the_two_axes():
     assert 1.0 < surface.swell() < by * bz and abs(leak) < 3e-3
 
 
+def test_mesh_motion_gives_the_same_swell_with_a_valid_mesh():
+
+    """The square die with the interior moved by a pseudo-solid solve instead of the proportional map: the same area swell within 1 %, the
+    swell along y and z equal, and no element of the quarter extrudate inverted."""
+
+    kw = dict(n=2, n_up=4, n_down=8, L1=3.0, L2=5.0)
+    base = swell_case('rect', (1.0, 1.0), **kw)[0]
+    base.solve(max_iterations=30, tol=1e-4, progress=False)
+    surface, mesh, model = swell_case('rect', (1.0, 1.0), motion='elastic', **kw)
+    converged = surface.solve(max_iterations=30, tol=1e-4, progress=False)
+    by, bz = surface.extents()
+    low, mean, bad = surface.motion.quality(np.array(mesh.coords))
+    note(f"elastic motion: area ratio {surface.swell():.4f} (proportional {base.swell():.4f}), extents {by:.5f} {bz:.5f}, "
+         f"smallest Jacobian ratio {low:.3f}, inverted {bad}")
+    assert converged and bad == 0 and low > 0
+    assert abs(surface.swell() / base.swell() - 1) < 0.01 and abs(by / bz - 1) < 1e-6
+
+
 def test_the_surface_must_start_straight_at_the_lip():
 
     surface, mesh, model = swell_case('circle', 1.0, n=2, n_up=3, n_down=4, L1=2.0, L2=3.0)
@@ -129,7 +147,7 @@ def test_the_surface_must_start_straight_at_the_lip():
 
 if __name__ == "__main__":
     tests = [test_plug_flow_does_not_swell, test_round_die_against_the_axisymmetric_swell, test_square_die_is_symmetric_in_the_two_axes,
-             test_the_surface_must_start_straight_at_the_lip]
+             test_mesh_motion_gives_the_same_swell_with_a_valid_mesh, test_the_surface_must_start_straight_at_the_lip]
     if len(sys.argv) > 1 and sys.argv[1] in ('circle', 'rect'):
         which = sys.argv[1]
         size = 1.0 if which == 'circle' else (1.0, float(sys.argv[2]) if len(sys.argv) > 2 else 1.0)

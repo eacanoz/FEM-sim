@@ -111,8 +111,13 @@ class physics:
                 raise ValueError(f"La velocidad de conveccion es el campo '{self.vel}', que no existe en el modelo "
                                  "(combine con la fisica de flujo: Model(psc=[ff, ht])).")
             system.add_term(FieldConvectionTerm(system, field, self.vel, self.C_const, k, f, self.Stab == 'SUPG',
-                                                m=self.M_const, k_in_residual=k_in_residual))
+                                                m=self.M_const, k_in_residual=k_in_residual,
+                                                mesh_velocity=self.modelRef.mesh_velocity))
             return
+
+        if self.modelRef.mesh_velocity is not None:
+            raise NotImplementedError("ALE: la conveccion con una velocidad dada (no un campo del modelo) no usa la velocidad de la malla; "
+                                      "use la velocidad del flujo (setVelocity('u')) o una malla fija.")
 
         system.add_matrix(layout.scatter_matrix(ops.convection(disc, self.C_const, self.vel), rows, rows))
 
@@ -245,9 +250,10 @@ class FieldConvectionTerm:
 
     compiled = True
 
-    def __init__(self, system, field, velocity, c, k=None, f=None, supg=False, m=0.0, k_in_residual=True):
+    def __init__(self, system, field, velocity, c, k=None, f=None, supg=False, m=0.0, k_in_residual=True, mesh_velocity=None):
 
         self.system = system
+        self.mesh_velocity = None if mesh_velocity is None else np.asarray(mesh_velocity, dtype=float)   # nodal w of an ALE step
         self.field, self.velocity = field, velocity
         self.c, self.k, self.f = c, k, f
         self.m = m                   # capacity of the time derivative (rho Cp for heat): in the SUPG residual
@@ -255,6 +261,15 @@ class FieldConvectionTerm:
         self.k_in_residual = k_in_residual
         self.tau_state = None        # evaluate tau at this state instead of x (to test the tangent)
         self._compiled = None
+
+    def _mesh_velocity_at_gauss(self):
+
+        """The mesh velocity at the Gauss points (nel, ngp, dim), None without ALE: the field is carried at u - w."""
+
+        if self.mesh_velocity is None:
+            return None
+        disc = self.system.disc
+        return np.matmul(disc.N, self.mesh_velocity[disc.conn])
 
     def _diffusion_term(self, phi):
 
@@ -282,6 +297,9 @@ class FieldConvectionTerm:
 
         fields = layout.split(x)
         u = disc.interpolate(np.asarray(fields[self.velocity], dtype=float))      # (nel, ngp, dim)
+        w_mesh = self._mesh_velocity_at_gauss()
+        if w_mesh is not None:
+            u = u - w_mesh                                                        # ALE: relative to the mesh
         gphi = disc.gradient(np.asarray(fields[self.field], dtype=float))         # (nel, ngp, dim)
         c = ops.at_gauss(disc, self.c)
 
@@ -300,6 +318,8 @@ class FieldConvectionTerm:
         time = self.system.time
         if self.supg and not (time is not None and time.get('old_level', False)):
             u_tau = u if self.tau_state is None else disc.interpolate(layout.split(self.tau_state)[self.velocity])
+            if self.tau_state is not None and w_mesh is not None:
+                u_tau = u_tau - w_mesh
             tau = ops.supg_tau(disc, self.c, u_tau, self.k)
             k_lap_phi, k_lap_N = self._diffusion_term(fields[self.field])
             res = conv - k_lap_phi - (ops.at_gauss(disc, self.f) if self.f is not None else 0.0)
@@ -348,6 +368,8 @@ class FieldConvectionTerm:
         disc, layout = self.system.disc, self.system.layout
         fields = layout.split(x_old)
         u = disc.interpolate(np.asarray(fields[self.velocity], dtype=float))
+        if self._mesh_velocity_at_gauss() is not None:
+            u = u - self._mesh_velocity_at_gauss()
         gphi = disc.gradient(np.asarray(fields[self.field], dtype=float))
         value = ops.at_gauss(disc, self.c) * np.einsum('ega,ega->eg', u, gphi) - self._diffusion_term(fields[self.field])[0]
         if self.f is not None:
