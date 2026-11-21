@@ -17,6 +17,7 @@
 import numpy as np
 
 from Source.enums import StudyType
+from Source.Simulation.MeshMotion import MeshMotionError
 from Source.logger_config import sim_logger
 
 
@@ -29,7 +30,10 @@ def ale_march(model, motion, dt, n_steps, on_step=None):
     (a True return stops the march). The model must be configured for the physics (solverConfiguration, any study: the march sets a transient
     one of one step of implicit Euler, and restores the configuration at the end).
 
-    Returns {'times', 'coords' (n_steps + 1, n_nodes, dim), 'fields': {name: (n_steps + 1, ...)}} with the states at the times, the first the
+    If motion raises MeshMotionError (the mesh cannot follow the motion without inverting elements) the march stops before that step, with the model at
+    the last step that was done, and the message is returned in 'failed' (None otherwise): the caller can remesh and go on (march_remeshing does).
+
+    Returns {'times', 'coords' (n_steps + 1, n_nodes, dim), 'fields': {name: (n_steps + 1, ...)}, 'failed'} with the states at the times, the first the
     current state."""
 
     if model.solverOptions is None:
@@ -42,13 +46,20 @@ def ale_march(model, motion, dt, n_steps, on_step=None):
         return {name: np.array(values) for name, values in layout.split(np.array(model._state())).items()}
 
     times, coords, fields = [0.0], [np.array(model.mesh.coords[:, :dim])], [state()]
+    failed = None
     try:
         model.solverOptions.update({'Study': StudyType.transient, 'Time Discretization': 1.0, 'Time Scheme': 'theta',
                                     'Time Step': float(dt), 'Time': float(dt), 'Adaptive Tolerance': None, 'Type': None})
         t = 0.0
         for k in range(1, n_steps + 1):
             t = k * float(dt)
-            model.moveNodes(motion(t, np.array(model.mesh.coords[:, :dim])), dt=dt)
+            try:
+                new = motion(t, np.array(model.mesh.coords[:, :dim]))
+            except MeshMotionError as error:
+                failed = str(error)
+                sim_logger.info(f"ALE: la malla no sigue el movimiento en el paso {k}, t = {t:.6g}: la marcha se detiene.")
+                break
+            model.moveNodes(new, dt=dt)
             model.solverOptions['Type detected'] = True
             model.solve()
             # the solve of one step leaves its end state in the fields
@@ -64,4 +75,4 @@ def ale_march(model, motion, dt, n_steps, on_step=None):
         model.solverOptions.update(saved)
 
     return {'times': np.array(times), 'coords': np.array(coords),
-            'fields': {name: np.array([f[name] for f in fields]) for name in fields[0]}}
+            'fields': {name: np.array([f[name] for f in fields]) for name in fields[0]}, 'failed': failed}

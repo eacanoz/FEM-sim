@@ -152,7 +152,7 @@ def set_state(model, fields):
 def march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None, scale=1.0, remesh_every=None, on_step=None, on_remesh=None):
 
     """MovingFreeSurface.march with remeshing (Source/Pre_processing/Remesh.py): when the smallest sin of the corner angles of the elements
-    (scaled_jacobian) falls below quality_min, or every `remesh_every` steps, the domain is meshed again from its current boundary (same named groups,
+    (scaled_jacobian) falls below quality_min, or every `remesh_every` steps, or when the mesh cannot follow the motion (MeshMotionError), the domain is meshed again from its current boundary (same named groups,
     the size of the old mesh around each point unless `size`, times `scale`), the fields are interpolated to the new nodes, and the march goes on.
 
     build(mesh) -> (model, free): sets up the model on a new mesh, with its boundary conditions by group name, the solver configuration and the
@@ -165,6 +165,7 @@ def march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None,
 
     segments, remesh_times = [], []
     done, t0 = 0, 0.0
+    stalled = False
     while done < n_steps:
         state = {'user': False}
 
@@ -178,6 +179,9 @@ def march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None,
 
         run = free.march(dt, n_steps - done, on_step=step)
         steps = len(run['times']) - 1
+        if run.get('failed') is not None and steps == 0 and stalled:
+            raise RuntimeError("march_remeshing: la malla nueva tampoco sigue el movimiento (" + run['failed'] + ")")
+        stalled = steps == 0
         segments.append(dict(run, t0=t0, mesh=model.mesh, volumes=list(free.history)))
         done += steps
         t0 += steps * dt

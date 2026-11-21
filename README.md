@@ -297,6 +297,7 @@ Las aristas se seleccionan con un predicado sobre su punto medio: `mesh.boundary
 | `examples/Example_Viscoelastic_NonIsothermal.py` | El reómetro capilar con calor: desplazamiento de Arrhenius y calentamiento, frente al isotermo (caída, Bagley, aumento de T) |
 | `examples/Example_Die_Swell.py` | Hinchamiento del extrudado a la salida de un dado plano: newtoniano y Giesekus con continuación en Wi |
 | `examples/Ejemplo_Hinchamiento_Extrudado.ipynb` | Cuaderno explicativo del hinchamiento: método, perfiles de velocidad, forma de la superficie, B frente a Wi y relajación de N1 |
+| `examples/Ejemplo_Malla_Movil_Superficie_Libre.ipynb` | Cuaderno de malla móvil: movimiento de malla con pasos automáticos, presión de Laplace, gota de Rayleigh animada, onda con gravedad, gota sobre una pared con ángulo de contacto y remallado con transferencia de campos |
 | `examples/Example_Packing.py` | Empaque de una cavidad con un fundido compresible: presión que entra y masa añadida, con pvT y viscosidad ajustadas a medidas |
 | `examples/Example_Viscoelastic_Rheometer.py` | Reómetro capilar con 4 modos Giesekus frente a un fluido inelástico de igual viscosidad: cuánto aporta la elasticidad a la pérdida de entrada |
 | `examples/Example_NavierStokes_Cavity.py` | Cavidad con tapa móvil a Re = 100, 400 y 1000 con continuación en Re; perfil central frente a Ghia et al. y líneas de corriente |
