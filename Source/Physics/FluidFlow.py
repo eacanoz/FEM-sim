@@ -91,6 +91,7 @@ class ff(physics):
         self.slip_walls = []                         # (edges, tangential component, law) (addBC_SlipLawEdges)
         self.surface_tension = []                    # (edges, gamma) of the free surfaces with surface tension (addBC_FreeSurfaceEdges)
         self.surface_tension_dt = None               # time step of the semi-implicit surface tension (MovingFreeSurface sets it): None, explicit
+        self.contact_lines = []                      # (nodes, gamma, angle, tangent): contact lines of a free surface with a wall (addBC_ContactLine)
 
         # A quadratic mesh means Taylor-Hood: inf-sup stable, so without PSPG or the stress it needs
         self.taylor_hood = bool(ELEMENTS[element_type_of(model.mesh)].linear_subspace)
@@ -315,6 +316,9 @@ class ff(physics):
             system.add_vector(self._surface_tension_force(disc, layout, edges, gamma))
             if self.surface_tension_dt is not None:
                 system.add_matrix(self._surface_tension_matrix(disc, layout, edges, gamma * self.surface_tension_dt))
+
+        for nodes, gamma, angle, tangent in self.contact_lines:
+            system.add_vector(self._contact_line_force(disc, layout, nodes, gamma, angle, tangent))
 
         has_density = np.any(np.asarray(self.rho) > 0)
         if has_density:
@@ -605,6 +609,35 @@ class ff(physics):
 
         rows = layout.element_dofs(fs.nodes, 'u')
         return layout.scatter_vector(-gamma * force.reshape(len(fs.nodes), -1), rows)
+
+    def addBC_ContactLine(self, nodes, gamma, angle, tangent):
+
+        """The contact line where a free surface with surface tension gamma meets a wall, at the static contact angle `angle` (degrees, measured inside
+        the liquid between the wall and the surface). nodes: the nodes of the surface on the wall (in 2D, the end of the surface; axisymmetric: the circle
+        of that radius). tangent: the unit vector along the wall that points away from the liquid, one for all the nodes or one per node.
+
+        Young's condition replaces the term gamma t_s . v of the end of the surface in the weak form (t_s: the conormal of the surface, which makes the
+        angle of the surface with the wall) by gamma cos(angle) t_w . v, with t_w the tangent of the wall pointing outward: a force gamma cos(angle) t_w
+        on the fluid at the line (times the radius if axisymmetric), outward if the angle is below 90 degrees (a liquid that wets) and inward above it.
+        With 90 degrees it vanishes: the case that addBC_FreeSurfaceEdges assumes. The wall must let the liquid slide (a symmetry edge or a slip law:
+        with no slip the line cannot move and the force at the line is a singularity of the flow); only the component of the force along the wall acts
+        when the wall is impermeable. 2D and axisymmetric: a line of a 3D surface is not implemented."""
+
+        if self.dim == 3:
+            raise NotImplementedError("addBC_ContactLine: la linea de contacto de una superficie 3D no esta implementada.")
+        nodes = [int(n) for n in np.atleast_1d(nodes)]
+        tangent = np.broadcast_to(np.asarray(tangent, dtype=float), (len(nodes), self.dim))
+        self.contact_lines.append((nodes, float(gamma), float(angle), tangent / np.linalg.norm(tangent, axis=1, keepdims=True)))
+
+    def _contact_line_force(self, disc, layout, nodes, gamma, angle, tangent):
+
+        """Nodal force vector gamma cos(angle) t_w at the contact nodes (times the radius of an axisymmetric line)."""
+
+        force = np.zeros(layout.ndof)
+        weight = disc.node_xy[nodes, 0] if disc.axisymmetric else np.ones(len(nodes))
+        values = gamma * np.cos(np.radians(angle)) * weight[:, None] * tangent
+        force[layout.node_dofs('u', nodes)] += values
+        return force
 
     @staticmethod
     def _surface_gradients(disc, edges):

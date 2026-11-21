@@ -23,13 +23,17 @@ from Source.logger_config import sim_logger
 
 class MovingFreeSurface:
 
-    def __init__(self, model, edges, motion='elastic', fixed=None, planes=(), semi_implicit=True, **motion_options):
+    def __init__(self, model, edges, motion='elastic', fixed=None, planes=(), semi_implicit=True, contact=(), **motion_options):
 
         """model: a flow model (ff) configured for a transient study of the drop or the liquid, with its surface edges registered by
         ff.addBC_FreeSurfaceEdges. edges: those edges (mesh.boundary_edges / boundary_faces), with their midside nodes. motion: 'elastic' or
         'laplace', or a MeshMotion on this mesh (then fixed and planes are not applied to it). fixed: selector(coords (n, dim)) -> bool of the nodes held
         in place (walls, the bottom). planes: [(axis, value)]: the nodes with that coordinate slide on the plane (a symmetry plane or axis).
-        semi_implicit: the surface tension of the step takes the motion of the surface of the step implicitly (stable for any dt); False: explicit."""
+        semi_implicit: the surface tension of the step takes the motion of the surface of the step implicitly (stable for any dt); False: explicit.
+        contact: [(axis, value, angle, gamma)]: the wall is the plane coordinate[axis] = value (give it also in planes, or the nodes would leave it) and
+        the surface meets it at the static contact angle `angle` (degrees, inside the liquid), with surface tension gamma. The nodes of the surface on the
+        wall are the contact line: it receives the force of ff.addBC_ContactLine and slides along the wall with its tangential velocity. 2D and
+        axisymmetric; the wall must be a free-slip (symmetry) or slip wall."""
 
         self.model = model
         self.edges = [tuple(e) for e in edges]
@@ -45,6 +49,19 @@ class MovingFreeSurface:
         else:
             self.motion = motion
         self.semi_implicit = bool(semi_implicit)
+        self.contact_nodes, self.contact_axes = [], []
+        coords = np.array(model.mesh.coords[:, :self.dim])
+        tol = 1e-9 * max(1.0, float(np.abs(coords).max()))
+        for axis, value, angle, gamma in contact:
+            along = 1 - axis                                                      # the direction of the wall (2D)
+            wall = np.flatnonzero(np.abs(coords[:, axis] - value) < tol)
+            for node in self.nodes[np.abs(coords[self.nodes, axis] - value) < tol]:
+                outward = 1.0 if coords[node, along] >= np.median(coords[wall, along]) else -1.0    # away from the wetted part of the wall
+                tangent = np.zeros(self.dim)
+                tangent[along] = outward
+                getattr(model.physics, 'fluid', model.physics).addBC_ContactLine([node], gamma, angle, tangent)
+                self.contact_nodes.append(int(node))
+                self.contact_axes.append(along)
         self.flow = getattr(model.physics, 'fluid', model.physics)
         self.history = []                                         # (t, volume) of every step
 
@@ -96,6 +113,10 @@ class MovingFreeSurface:
         u = self.velocity()[self.nodes]
         n = self.normals()
         shift = dt * np.sum(u * n, axis=1)[:, None] * n
+        for node, along in zip(self.contact_nodes, self.contact_axes):            # the contact line slides along the wall
+            i = int(np.flatnonzero(self.nodes == node)[0])
+            shift[i] = 0.0
+            shift[i, along] = dt * u[i, along]
         held = self.motion._fixed[self.nodes]                                     # a component held at a plane or a wall does not move
         shift = np.where(held, self.motion._fixed_value[self.nodes], shift)
         xy = np.array(self.model.mesh.coords[:, :self.dim])

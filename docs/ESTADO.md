@@ -498,7 +498,8 @@ Lo que sigue pendiente:
 - **Superficie libre transitoria con tensión superficial y gravedad (`Source/Physics/MovingFreeSurface.py`, `ff.addBC_FreeSurfaceEdges`):** fuerza de membrana en
   la forma débil (plano, axisimétrico, 3D sin test), cinemática explícita, interior por `MeshMotion`, tensión superficial semi-implícita (estable para cualquier `dt`).
   Presión de Laplace exacta (1e-5), oscilación de Rayleigh de cilindro y esfera a 0.3 %, onda estacionaria gravedad–capilar a 1.6 % (error del tiempo, primer orden).
-  Sin línea de contacto (extremos en simetría o pared a 90°), nodos solo por la normal.
+  Línea de contacto con ángulo estático (`addBC_ContactLine`, fuerza de Young en el nodo de contacto, 2D y axisimétrico): casquetes de 60–120° en equilibrio
+  y la extensión de un hemisferio hasta el casquete de 60° a 0.1 %. Sin ángulo dinámico ni histéresis, sin 3D; nodos solo por la normal.
 - **Remallado 2D y transferencia de campos (`Source/Pre_processing/Remesh.py`, `march_remeshing`):** malla nueva desde el contorno actual por los grupos con nombre,
   interpolación de los campos, disparo por calidad (`scaled_jacobian`) o cada N pasos. Gota de Rayleigh con 4 remallados: 2.4430 frente a 2.4495 (0.27 %), área a 3e-5.
   Sin 3D, sin transferencia conservativa.

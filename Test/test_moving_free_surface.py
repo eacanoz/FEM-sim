@@ -218,6 +218,115 @@ def test_semi_implicit_surface_tension_is_stable_beyond_the_capillary_step():
     assert results[False][0] >= 6
 
 
+def cap_mesh(radius, angle, size):
+
+    """The liquid of a sessile cap of surface radius `radius` that meets the wall y = 0 at the contact angle `angle` (degrees), the half cut by the
+    symmetry plane x = 0: quadratic triangles; groups 'bottom' (the wall), 'surface' (the arc) and 'axis'."""
+
+    c, s = np.cos(np.radians(angle)), np.sin(np.radians(angle))
+    gmsh.initialize()
+    gmsh.option.setNumber("General.Terminal", 0)
+    try:
+        geo = gmsh.model.geo
+        o, corner = geo.addPoint(0, 0, 0, size), geo.addPoint(radius * s, 0, 0, size)
+        top, centre = geo.addPoint(0, radius * (1 - c), 0, size), geo.addPoint(0, -radius * c, 0, size)
+        bottom, arc, axis = geo.addLine(o, corner), geo.addCircleArc(corner, centre, top), geo.addLine(top, o)
+        geo.addPlaneSurface([geo.addCurveLoop([bottom, arc, axis])])
+        geo.synchronize()
+        for name, line in (('bottom', bottom), ('surface', arc), ('axis', axis)):
+            gmsh.model.addPhysicalGroup(1, [line], name=name)
+        gmsh.model.mesh.generate(2)
+        gmsh.model.mesh.setOrder(2)
+        return Mesh.from_gmsh_model()
+    finally:
+        gmsh.finalize()
+
+
+def wall_drop(mesh, axisymmetric, angle, mu=0.3, gamma=1.0):
+
+    """A drop on a free-slip wall y = 0 (symmetry plane x = 0), with the contact angle `angle`, to run as a transient."""
+
+    model = Model(name='wall drop', dim=2, mesh=mesh, mat=material('X', miu=mu, rho=1.0), psc=ff, axisymmetric=axisymmetric)
+    flow = model.physics
+    surface = mesh.boundary_edges('surface')
+    flow.addBC_FreeSurfaceEdges(surface, gamma)
+    flow.addBC_SymmetryEdges(mesh.boundary_edges('bottom'))
+    flow.addBC_SymmetryEdges(mesh.boundary_edges('axis'))
+    flow.setInertia(True)
+    model.solverConfiguration(Study=StudyType.transient, Type=ProblemType.nonlinear, Method=SolverType.direct, Solver=DirectSolvers.PARDISO)
+    free = MovingFreeSurface(model, surface, planes=[(0, 0.0), (1, 0.0)], contact=[(1, 0.0, angle, gamma)])
+    return model, free
+
+
+def test_a_cap_at_its_contact_angle_is_an_equilibrium():
+
+    """A spherical cap (a circular one in the plane) whose surface meets the wall at the contact angle is the equilibrium of the surface tension and
+    the force of the contact line: the fluid at rest with the pressure gamma / R (plane) or 2 gamma / R, whatever the angle (60, 90 and 120 degrees,
+    plane and axisymmetric: the velocity of the discrete problem below 5e-5). With the force of another angle it is not (velocity of order one)."""
+
+    for axisymmetric, exact in ((False, 1.0), (True, 2.0)):
+        for angle in (60.0, 90.0, 120.0):
+            mesh = cap_mesh(1.0, angle, 0.1)
+            model, free = wall_drop(mesh, axisymmetric, angle)
+            model.solverConfiguration(Study=StudyType.steady_state, Type=ProblemType.linear)
+            model.solve()
+            speed = np.abs(np.array(model.sol['u'])).max()
+            p = np.array(model.sol['p'])[np.unique(mesh.conn[:, :3])]
+            note(f"{'axisymmetric' if axisymmetric else 'plane'} cap at {angle:.0f} degrees: |u| {speed:.1e}, p {p.mean():.5f} (exact {exact}), range {np.ptp(p):.1e}")
+            assert speed < 5e-5 and abs(p.mean() / exact - 1) < 1e-3 and np.ptp(p) < 2e-4 * exact
+        mesh = cap_mesh(1.0, 120.0, 0.1)                                              # a 120 degree cap with the force of 60 degrees
+        model, free = wall_drop(mesh, axisymmetric, 60.0)
+        model.solverConfiguration(Study=StudyType.steady_state, Type=ProblemType.linear)
+        model.solve()
+        assert np.abs(np.array(model.sol['u'])).max() > 0.02
+
+
+def test_a_drop_spreads_to_the_contact_angle():
+
+    """A drop that starts as a hemisphere (a half disc in the plane) on a free-slip wall with the contact angle 60 degrees spreads until its surface is
+    the spherical (circular) cap of that angle with the same volume: the radius of the contact line and the height within 0.5 % of the exact cap
+    (0.1 % in the run) and the volume within 5e-3 (the volume of the hemisphere: the cap of the same volume has a radius of the contact line of
+    1.276 in the axisymmetric case and 1.385 in the plane)."""
+
+    angle = np.radians(60.0)
+    for axisymmetric in (True, False):
+        mesh = quarter_disc(0.1)
+        model, free = wall_drop(mesh, axisymmetric, 60.0)
+        coords = np.array(mesh.coords[:, :2])
+        corner = [n for n in free.nodes if abs(coords[n, 1]) < 1e-9 and coords[n, 0] > 0.9][0]
+        top = [n for n in free.nodes if abs(coords[n, 0]) < 1e-9 and coords[n, 1] > 0.9][0]
+        run = free.march(0.04 if not axisymmetric else 0.02, 200 if not axisymmetric else 400)
+        final = run['coords'][-1]
+        if axisymmetric:
+            radius = ((2.0 / 3.0) / ((1 - np.cos(angle)) * (3 * np.sin(angle) ** 2 + (1 - np.cos(angle)) ** 2) / 6)) ** (1 / 3)
+        else:
+            radius = np.sqrt((np.pi / 4) / ((angle - np.sin(angle) * np.cos(angle)) / 2))
+        a_exact, h_exact = radius * np.sin(angle), radius * (1 - np.cos(angle))
+        volumes = np.array([v for _, v in free.history])
+        note(f"{'axisymmetric' if axisymmetric else 'plane'}: contact radius {final[corner, 0]:.4f} (exact {a_exact:.4f}), height {final[top, 1]:.4f} "
+             f"(exact {h_exact:.4f}), volume drift {abs(volumes[-1] / volumes[0] - 1):.1e}, smallest angle sin {scaled_jacobian_min(model.mesh):.2f}")
+        assert abs(final[corner, 0] / a_exact - 1) < 5e-3 and abs(final[top, 1] / h_exact - 1) < 5e-3
+        assert abs(volumes[-1] / volumes[0] - 1) < 5e-3
+
+
+def scaled_jacobian_min(mesh):
+    from Source.Pre_processing.Remesh import scaled_jacobian
+    return float(scaled_jacobian(mesh).min())
+
+
+def test_a_contact_line_in_3d_is_refused():
+
+    mesh = Mesh()
+    mesh.generate3DMesh((1.0, 1.0, 1.0), (2, 2, 2), ElementType.hexahedron)
+    model = Model(name='3d', dim=3, mesh=mesh, mat=material('X', miu=1.0, rho=1.0), psc=ff)
+    try:
+        model.physics.addBC_ContactLine([0], 1.0, 60.0, (1.0, 0.0, 0.0))
+    except NotImplementedError as e:
+        assert '3D' in str(e)
+    else:
+        raise AssertionError("a 3D contact line was accepted")
+
+
 def test_without_gravity_or_surface_tension_a_flat_surface_stays():
 
     """The flat surface at rest does not move: no spurious motion from the free surface, the mesh velocity or the kinematic condition."""
@@ -233,7 +342,8 @@ def test_without_gravity_or_surface_tension_a_flat_surface_stays():
 if __name__ == "__main__":
     tests = [test_static_drop_has_the_laplace_pressure, test_surface_tension_is_a_force_towards_the_inside,
              test_without_gravity_or_surface_tension_a_flat_surface_stays, test_standing_wave_frequency, test_rayleigh_oscillation_of_a_drop,
-             test_semi_implicit_surface_tension_is_stable_beyond_the_capillary_step]
+             test_semi_implicit_surface_tension_is_stable_beyond_the_capillary_step, test_a_cap_at_its_contact_angle_is_an_equilibrium,
+             test_a_contact_line_in_3d_is_refused, test_a_drop_spreads_to_the_contact_angle]
     failed = 0
     for t in tests:
         note(f"start {t.__name__}")
