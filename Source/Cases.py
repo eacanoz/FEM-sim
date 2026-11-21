@@ -297,15 +297,6 @@ def _report(title, params, results):
     return case_report(title, {k: v for k, v in params.items()}, results)
 
 
-def _isochrones_figure(case):
-
-    import matplotlib.pyplot as plt
-
-    figure, ax = plt.subplots(figsize=(6.5, 4.2))
-    case.plot_isochrones(ax=ax)
-    return figure
-
-
 def _scalars(results):
     return {key: (value.tolist() if isinstance(value, np.ndarray) else value) for key, value in results.items()}
 
@@ -441,16 +432,7 @@ class InjectionCaseCase:
             import matplotlib.pyplot as plt
 
             report = _report(f"Llenado: {stem}", params, results)
-            report.add_figure('Isocronas del llenado', _isochrones_figure(case))
-
-            history = np.array(case.filling.history)
-            figure, (left, right) = plt.subplots(1, 2, figsize=(9, 3.2), constrained_layout=True)
-            left.plot(history[:, 0], history[:, 2] / 1e6); left.set_xlabel('t [s]'); left.set_ylabel('presion de entrada [MPa]')
-            clamp = np.array(case.clamp_history)
-            right.plot(clamp[:, 0], clamp[:, 1] / 1e3); right.set_xlabel('t [s]'); right.set_ylabel('fuerza de cierre [kN]')
-            for ax in (left, right):
-                ax.grid(alpha=0.3)
-            report.add_figure('Presion y fuerza de cierre', figure)
+            report.add_injection(case)
             results['report'] = report.save(os.path.join(directory, f"{stem}_report.html"))
 
         return results

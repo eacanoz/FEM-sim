@@ -296,6 +296,18 @@ class HeleShawFilling:
         self.thermal = None
         self.short_shot = None                                             # with temperature: when the flow froze before filling
 
+    @property
+    def post(self):
+
+        """Post-processing (Source/Post_processing/Plot.py): filling.post.injection(), filling.post.plot('fill_time'), filling.post.animate_filling('llenado.gif')."""
+
+        from Source.Post_processing.Plot import Post
+
+        if getattr(self, '_post', None) is None:
+            self._post = Post(self)
+
+        return self._post
+
     def addRunners(self, system, cold=False, T_wall=None, htc=None, cells=20, edges=None, viscous_heating=True):
 
         """Feeds the cavity through a network of runners and gates (Source/Physics/Runners.py, a RunnerSystem): the flow rate enters at its

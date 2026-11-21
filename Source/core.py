@@ -364,6 +364,18 @@ class Model(object):
 
         return export_model(self, base, every=every, fields=fields)
 
+    @property
+    def post(self):
+
+        """Post-processing of the solved model: model.post.plot('T'), model.post.summary(), model.post.fields (Source/Post_processing/Plot.py)."""
+
+        from Source.Post_processing.Plot import Post
+
+        if getattr(self, '_post', None) is None:
+            self._post = Post(self)
+
+        return self._post
+
     def postProcess(self):
 
         plt.plot(self.mesh.getXCoor(), self.sol['T'], marker='o')

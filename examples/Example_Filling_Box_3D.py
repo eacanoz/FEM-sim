@@ -8,7 +8,8 @@ Result (3582 triangles of 3 mm, 1850 nodes, 80 s in batches of 10 % of the front
 frozen fraction 32.5 %; the base fills from 0.05 to 0.91 s, the rib from 0.26 to 0.89 s, and the last point is the rim of the wall opposite
 the gate, at 1.00 s. No measurements to compare with: a demonstration of the surface model, not a validation.
 
-Writes Filling_Box_3D.vtu (fill time, pressure, frozen fraction, gap) for ParaView and llenado_caja_3d.png.
+Writes Filling_Box_3D.vtu (fill time, pressure, frozen fraction, gap) for ParaView and llenado_caja_3d.png (needs pyvista:
+pip install femsim[view]).
 
 Run from the project root:  python -u Example_Filling_Box_3D.py
 """
@@ -16,9 +17,6 @@ Run from the project root:  python -u Example_Filling_Box_3D.py
 import time
 
 import gmsh
-import matplotlib
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt
 import numpy as np
 
 from Source.Pre_processing.Mesh import Mesh
@@ -87,31 +85,5 @@ nodal_gap = gap(*xyz.T)
 write_vtu('Filling_Box_3D.vtu', mesh, {'fill_time': np.nan_to_num(fill.fill_time, nan=-1.0), 'pressure': fill.p,
                                        'frozen_fraction': fill.frozen_fraction(), 'gap': nodal_gap})
 
-def plot_fill_time(xyz, triangles, fill_time, path):
-
-    """Fill time on the surface: each triangle with the colour of its mean fill time; the walls facing the viewer drawn faint so that the
-    base and the rib show through the open top."""
-
-    from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-
-    t_elem = fill_time[triangles].mean(axis=1)
-    norm = plt.Normalize(0.0, np.nanmax(fill_time))
-    colours = plt.cm.viridis(norm(t_elem))
-    centre = xyz[triangles].mean(axis=1)
-    front = (centre[:, 1] < 1e-9) | (centre[:, 0] > Lx - 1e-9)               # the walls y = 0 and x = Lx face the viewer
-    colours[front, 3] = 0.25
-    fig = plt.figure(figsize=(9, 5.5), constrained_layout=True)
-    ax = fig.add_subplot(projection='3d')
-    ax.add_collection3d(Poly3DCollection(xyz[triangles] * 1e3, facecolors=colours, edgecolors=(0, 0, 0, 0.08), linewidths=0.2))
-    ax.set_xlim(0, Lx * 1e3); ax.set_ylim(0, Ly * 1e3); ax.set_zlim(0, Lz * 1e3)
-    ax.set_box_aspect((Lx, Ly, Lz * 1.5))
-    ax.view_init(elev=30, azim=-55)
-    ax.set_xlabel('x [mm]'); ax.set_ylabel('y [mm]'); ax.set_zlabel('z [mm]')
-    fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap='viridis'), ax=ax, shrink=0.6, label='tiempo de llenado [s]')
-    ax.set_title('Caja con nervio: tiempo de llenado (entrada en el borde de la pared x = 0)')
-    fig.savefig(path, dpi=120)
-
-
-triangles = np.array([e.getNodesId() for e in mesh.EL])
-plot_fill_time(xyz, triangles, fill.fill_time, 'llenado_caja_3d.png')
+fill.post.plot('fill_time', save='llenado_caja_3d.png')     # la superficie de la caja coloreada por el tiempo de llenado (pyvista)
 print("wrote Filling_Box_3D.vtu and llenado_caja_3d.png")

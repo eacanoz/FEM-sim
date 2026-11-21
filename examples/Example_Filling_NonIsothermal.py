@@ -16,7 +16,6 @@ import gmsh
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-import matplotlib.tri as mtri
 import numpy as np
 
 from Source.Pre_processing.Mesh import Mesh
@@ -75,14 +74,5 @@ ax.set_xscale('log'); ax.set_xlabel('tiempo de llenado [s]'); ax.set_ylabel('pre
 fig.savefig('llenado_curva_U.png', dpi=120)
 
 fill = results[1.0][1]
-xy = fill.xy * 1e3
-tri = mtri.Triangulation(xy[:, 0], xy[:, 1], mesh.plot_triangles())
-fig, axs = plt.subplots(1, 2, figsize=(11, 3.6), constrained_layout=True)
-c = axs[0].tricontourf(tri, fill.mean_temperature(), 20, cmap='inferno')
-fig.colorbar(c, ax=axs[0], label='T media en el espesor [°C]')
-c = axs[1].tricontourf(tri, 100 * fill.frozen_fraction(), 20, cmap='Blues')
-fig.colorbar(c, ax=axs[1], label='capa congelada [% del espesor]')
-for a in axs:
-    a.set_aspect('equal'); a.set_xlabel('x [mm]')
-fig.savefig('llenado_temperatura.png', dpi=120)
+fill.post.injection(save='llenado_temperatura.png')      # isocronas, presion, T media, capa congelada y curvas de presion y fuerza de cierre
 print("figures: llenado_curva_U.png, llenado_temperatura.png")

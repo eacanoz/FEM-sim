@@ -5,7 +5,9 @@ the fields and the convergence of a solved model.
 
     report = Report('Dado de rendija', subtitle='POLYFORT, 230 °C')
     report.add_table('Parametros', {'caudal': 1e-4, 'T entrada': 230.0})
-    report.add_model(model)                       # summary, field statistics, contours, convergence, probes
+    report.add_model(model)                       # summary, field statistics, views, flow overview, evolution, convergence, probes
+    report.add_injection(case)                    # an InjectionCase / HeleShawFilling: fields, isochrones, pressure and clamp force
+    model.post.report('informe.html')             # builds the right one for the model (Post.report)
     report.add_figure('Mi grafico', fig)          # any matplotlib figure
     report.save('informe.html')
 
@@ -107,14 +109,18 @@ class Report:
 
     def add_model(self, model, fields=None, max_fields=6, step=None):
 
-        """Summary, statistics and views of a solved model: its fields (default the first max_fields), the convergence table and the probes."""
+        """Summary, statistics and views of a solved model: its fields (default the first max_fields), the convergence table and the probes.
+        With the default fields, a 2D flow also gets the overview of Presets.flow (speed with streamlines, pressure, shear rate, ...) and
+        a transient solution the evolution of the range of its fields in time. The views are the ones of Plot.plot: names, units and
+        colors of Fields.py, and the same drawing for every dimension."""
 
         import matplotlib
         matplotlib.use('Agg', force=False)
         import matplotlib.pyplot as plt
 
-        if model.sol is None:
-            raise RuntimeError("El modelo no tiene solucion: llame a solve() antes del informe.")
+        from Source.Post_processing.Result import Result
+
+        result = Result(model)                                      # raises if the model has no solution yet
 
         options = model.solverOptions or {}
         summary = {
@@ -123,6 +129,11 @@ class Report:
             'estudio': getattr(options.get('Study'), 'value', None), 'tipo': getattr(options.get('Type'), 'value', None),
             'metodo': getattr(options.get('Method'), 'value', None),
         }
+        try:
+            from Source.Post_processing import Analysis
+            summary['medida del dominio'] = Analysis.measure(result)
+        except Exception:                                           # a mesh the quadrature cannot handle: the rest of the report stands
+            pass
         if getattr(model, 'newton_iterations', None) is not None:
             summary['iteraciones de Newton'] = model.newton_iterations
             summary['convergio'] = model.nonlinear_converged
@@ -131,18 +142,21 @@ class Report:
             summary['tiempo final'] = float(model.timeVector[-1])
         self.add_table('Modelo', {k: v for k, v in summary.items() if v is not None})
 
-        names = list(fields) if fields else list(model.sol)[:max_fields]
-        values = {}
-        for name in names:
-            array = np.asarray(model.sol[name], dtype=float)
-            if model.timeVector is not None and array.shape[-1] == len(model.timeVector):
-                array = array[..., -1 if step is None else step]
-            values[name] = np.linalg.norm(array, axis=1) if array.ndim == 2 else array
-
-        self.add_table('Campos', [{'campo': n, 'min': v.min(), 'max': v.max(), 'media': v.mean()} for n, v in values.items()],
+        names = list(fields) if fields else result.fields[:max_fields]
+        self.add_table('Campos', result.statistics(step, names),
                        caption='Magnitud para los campos vectoriales; ultimo paso en un estudio transitorio.')
 
-        self._add_views(model, values, plt)
+        flow_view = fields is None and result.dimension == 2 and result.has('vorticity') and 'u' in names
+        flow_names = ('u', 'p', 'shear_rate', 'viscosity')
+        self._add_views(result, [n for n in names if not (flow_view and n in flow_names)], step)
+
+        if flow_view:
+            from Source.Post_processing.Presets import flow
+            self.add_figure('Flujo', flow(result, step, show=False),
+                            caption='Velocidad con lineas de corriente; vorticidad y, si el modelo no los guarda, cizalla derivada de u.')
+
+        if result.n_steps > 1:
+            self._add_evolution(result, names[:3], plt)
 
         if getattr(model, 'convergence', None):
             self._add_convergence(model, plt)
@@ -155,45 +169,73 @@ class Report:
             ax.set_xlabel('tiempo (o iteracion)'); ax.grid(alpha=0.3); ax.legend()
             self.add_figure('Sondas', figure)
 
-    def _add_views(self, model, values, plt):
+    def add_injection(self, source):
 
-        mesh = model.mesh
-        planar = len(mesh.NL[0].coor) == 2
+        """Report of the filling of a cavity (an InjectionCase after run(), or a HeleShawFilling): the fields it has with their statistics,
+        and the overview of Presets.injection."""
 
-        if planar:
-            try:
-                triang = mesh.triangulation(scale=1.0)
-            except Exception as error:                       # an element type without triangulation
-                self.add_text('Campos en la malla', f"No se pudo triangular la malla ({error}).")
+        import matplotlib
+        matplotlib.use('Agg', force=False)
+
+        from Source.Post_processing.Presets import injection
+        from Source.Post_processing.Result import Result
+
+        result = Result(source)
+        if not result._filling:
+            raise TypeError("add_injection espera un InjectionCase o un HeleShawFilling.")
+
+        self.add_table('Campos', result.statistics(), caption='Valores al final del llenado; los nodos que el frente no alcanzo no cuentan.')
+        self.add_figure('Isocronas del llenado', injection(result, show=False),
+                        caption='Isocronas y campos al final del llenado; abajo, presion en la entrada y fuerza de cierre frente al tiempo.')
+
+    def _add_views(self, result, names, step):
+
+        """The fields on the mesh: one grid of panels (1D curves, 2D contours) or one picture each (3D, with pyvista)."""
+
+        import matplotlib.pyplot as plt
+
+        from Source.Post_processing import Plot
+
+        if not names:
+            return
+
+        if result.dimension == 3 and not result.is_planar:
+            from Source.Post_processing import Viewer
+            if not Viewer.available():
+                self.add_text('Campos en la malla', "Malla 3D: las vistas necesitan pyvista (pip install pyvista); las estadisticas de arriba "
+                              "y Model.exportVTK (ParaView) cubren el resto.")
                 return
 
-            n = len(values)
-            columns = min(2, n)
-            figure, axes = plt.subplots((n + columns - 1) // columns, columns, figsize=(6.2 * columns, 3.6 * ((n + columns - 1) // columns)),
-                                        squeeze=False, constrained_layout=True)
-            for ax, (name, array) in zip(axes.ravel(), values.items()):
-                spread = array.max() - array.min()
-                levels = 24 if spread > 1e-12 * max(abs(array).max(), 1e-300) else 1
-                cs = ax.tricontourf(triang, array, levels=levels, cmap='viridis')
-                figure.colorbar(cs, ax=ax)
-                ax.set_aspect('equal'); ax.set_title(name)
-            for ax in axes.ravel()[n:]:
-                ax.axis('off')
-            self.add_figure('Campos', figure, caption='r-z en un caso axisimetrico (x = r).' if model.axisymmetric else None)
+            for name in names:
+                with tempfile.TemporaryDirectory() as folder:
+                    png = os.path.join(folder, 'view.png')
+                    Plot.plot(result, name, step=step, save=png)
+                    with open(png, 'rb') as file:
+                        self.add_image(f"Campo {name}", file.read())
             return
 
-        from Source.Post_processing import Viewer
-        if not Viewer.available():
-            self.add_text('Campos en la malla', "Malla 3D: las vistas necesitan pyvista (pip install pyvista); las estadisticas de arriba "
-                          "y Model.exportVTK (ParaView) cubren el resto.")
-            return
+        n = len(names)
+        columns = min(2, n)
+        rows = (n + columns - 1) // columns
+        figure, axes = plt.subplots(rows, columns, figsize=(6.2 * columns, 3.6 * rows), squeeze=False, constrained_layout=True)
+        for ax, name in zip(axes.ravel(), names):
+            if result.dimension == 1:
+                Plot._plot_1d(result, name, [step], 'magnitude', ax, name)
+            else:
+                Plot._plot_2d(result, name, step, 'magnitude', ax, 24, None, None, None, name, False)
+        for ax in axes.ravel()[n:]:
+            ax.axis('off')
+        self.add_figure('Campos en la malla', figure, caption='r-z en un caso axisimetrico (x = r).' if result.axisymmetric else None)
 
-        for name in values:
-            with tempfile.TemporaryDirectory() as folder:
-                png = os.path.join(folder, 'view.png')
-                Viewer.show(model, name, screenshot=png)
-                with open(png, 'rb') as file:
-                    self.add_image(f"Campo {name}", file.read())
+    def _add_evolution(self, result, names, plt):
+
+        figure, axes = plt.subplots(1, len(names), figsize=(4.6 * len(names), 3.2), squeeze=False, constrained_layout=True)
+        for ax, name in zip(axes.ravel(), names):
+            series = result.series(name)
+            ax.fill_between(result.times, np.nanmin(series, axis=0), np.nanmax(series, axis=0), alpha=0.2, label='rango')
+            ax.plot(result.times, np.nanmean(series, axis=0), label='media')
+            ax.set_xlabel('tiempo'); ax.set_title(name); ax.grid(alpha=0.3); ax.legend()
+        self.add_figure('Evolucion en el tiempo', figure, caption='Rango y media de cada campo sobre los nodos de la malla.')
 
     def _add_convergence(self, model, plt):
 

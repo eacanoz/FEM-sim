@@ -57,6 +57,9 @@ def _field_values(source, name, step):
 
     """(mesh, values of the field) of a Model (solution fields), a HeleShawFilling (its nodal arrays) or a Mesh with a dict."""
 
+    if hasattr(source, 'available_fields'):                                         # a Result: stored and derived fields
+        return source.mesh, source.raw(name, step)
+
     if hasattr(source, 'sol') and hasattr(source, 'mesh'):
         if source.sol is None:
             raise RuntimeError("El modelo no tiene solucion: llame a solve() antes de mostrarlo.")
@@ -77,13 +80,13 @@ def _field_values(source, name, step):
 
 
 def show(source, field, step=None, warp=None, screenshot=None, off_screen=None, show_edges=False, cmap='viridis', title=None,
-         window_size=(900, 650), cut='auto'):
+         window_size=(900, 650), cut='auto', clim=None):
 
     """Draws a nodal field of a solved model (or of a filling) with pyvista. step: index of a transient solution (default the last).
     warp: name of a vector field of the model that displaces the points (scaled to a tenth of the size of the part). screenshot: path of a
     PNG (implies off_screen). cut: a solid (3D cells) shows only its skin, so by default ('auto') half of it is removed with a plane
     through its centre normal to y and the field on the cut face is seen; 'x', 'y' or 'z' choose the normal, None or False show the
-    whole part. Returns the pyvista plotter."""
+    whole part. clim: (min, max) of the color scale (the same for every frame of an animation). Returns the pyvista plotter."""
 
     pv = _pyvista()
 
@@ -112,8 +115,8 @@ def show(source, field, step=None, warp=None, screenshot=None, off_screen=None, 
         grid = grid.clip(normal=cut, origin=grid.center, invert=True)
 
     plotter = pv.Plotter(off_screen=off_screen, window_size=list(window_size))
-    plotter.add_mesh(grid, scalars=field, cmap=cmap, show_edges=show_edges,
-                     scalar_bar_args={'title': title or field, 'vertical': True, 'position_x': 0.88, 'position_y': 0.15,
+    plotter.add_mesh(grid, scalars=field, cmap=cmap, show_edges=show_edges, clim=clim,
+                     scalar_bar_args={'title': title or field, 'vertical': True, 'position_x': 0.78, 'position_y': 0.15,
                                       'height': 0.7, 'width': 0.06})
     plotter.add_axes()
 

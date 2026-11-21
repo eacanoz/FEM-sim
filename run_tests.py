@@ -78,6 +78,11 @@ SUITES = [
     "Test/test_cases.py",
     "Test/test_applications.py",
     "Test/test_viewer_report.py",
+    "Test/test_post_plot.py",
+    "Test/test_post_analysis.py",
+    "Test/test_post_animation.py",
+    "Test/test_post_presets.py",
+    "Test/test_post_report.py",
     "Test/test_mesh_arrays.py",
 ]
 

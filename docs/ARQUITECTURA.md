@@ -111,6 +111,14 @@ Toda física debe implementar `build_system`; la antigua ruta por elemento (JAX 
   factoriza una sola vez.
 - Salida (`Post_processing/VTK.py`): `write_vtu`, `write_pvd`, `export_model` (`Model.exportVTK`). VTK XML en ASCII, sin
   dependencias; line2, tri3 y quad4.
+- Posprocesado (`Post_processing/`, API `model.post`; plan y estado en [PLAN_POSPROCESADO.md](PLAN_POSPROCESADO.md)). Capas de abajo arriba:
+  `Result` envuelve un `Model` resuelto, un `HeleShawFilling` o un `InjectionCase` y da cada campo como `(nodos,)` (magnitud de los vectores,
+  un paso, rango global), más los campos derivados de `u` (`vorticity`, `divergence`, `shear_rate`: gradientes en los puntos de Gauss proyectados
+  con `Discretization.project`); guarda en caché la `Discretization` y el localizador de puntos mientras la malla no cambie.
+  `Analysis` toma un `Result` y calcula (`sample`/`line`/`history` por interpolación lineal sobre los símplices de esquina; `integrate`/`average`/`measure`
+  con la regla de Gauss; `boundary_integral`/`flux` con `FacetSet`, 2π en axisimétrico). `Plot`, `Animation` y `Presets` dibujan sobre `Result` y
+  `Fields` (etiquetas, unidades, mapas de color); `Report` arma el HTML con esas mismas funciones. Añadir un campo derivado: una rama en
+  `Result._derive` y su nombre en `_DERIVED`; añadir una vista de física: una función en `Presets.py` y un método en `Post`.
 - Convección: `physics.setVelocity(v)` y `setStabilization('SUPG')` (en `CoupledPhysics` se aplican a todas las partes: una sola
   velocidad compartida). `physics.add_convection(...)` añade `Operators.convection` y, con SUPG, `supg_tau` (parámetro
   `tau = h xi(Pe) / (2|a|)`, `xi = coth(Pe) - 1/Pe`, `h` de Hughes) y `supg_terms` (rigidez, masa y fuente consistentes).
