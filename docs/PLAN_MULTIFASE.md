@@ -123,3 +123,13 @@ M1 se acota a lo que M4 usa: transporte con SUPG, reinicialización y recuperaci
   gradiente local, no la presión de la compuerta frente al frente. **Sin hacer en M5:** `rho` y `Cp` variables con la temperatura o con `phi`, presión en la ley (`D3`), compresibilidad,
   cristalización, comparación de la forma del frente con Cadmould o con la carcasa de `Ejemplo_Llenado_Carcasa_Canal_Frio`, mallas graduadas hacia la pared (la capa térmica de 0.2 H
   se resuelve con 12 a 16 elementos) y coste (~0.5 s por paso con 1 400 elementos: la prueba térmica tarda 7 minutos).
+- **M6 hecha en parte (2026-11-22): 3D con hexaedros.** `LevelSet` y `MoldFilling` funcionan en 3D (hex8, Q1/Q1 con PSPG) sin cambios de interfaz: caras de contorno
+  (`boundary_faces`), `wall_average` y el transporte conservativo ya eran independientes de la dimensión. `Test/test_mold_filling_3d.py` (2 pruebas, 34 s): losa 2 × 0.5 × 0.1 con planos de
+  simetría (la rendija 2D extruida): gradiente a −5.3 % de la lubricación con 8 elementos de alto (2D con 10: +1.1 %), masa 1e-3; conducto rectangular 0.5 × 0.3 con el perfil exacto de la
+  serie de su flujo desarrollado: gradiente a −2.2 % del que da el caudal que entra (el perfil muestreado en los nodos lleva un 6 % menos que el exacto). **Hallazgos:**
+  (1) `viscous_projection=True` (el esfuerzo recuperado por parches de PSPG) **rompe la invariancia en z** de la losa en 3D (u_x varía un 6 % entre planos con la solución inicial) y era 5 veces
+  más lento (0.9 frente a 0.18 s por paso con 512 elementos): en 3D se apaga, a costa de la precisión de la presión de PSPG; (2) la **reinicialización amplifica el ruido de redondeo de los modos z**
+  (1e-15 a 1e-2 en diez pasos) hasta saturar en unos pocos por ciento (la variación de `phi` entre planos de simetría llega a 4 %): sin reinicializar no aparece, y no lo quitan una normal fija
+  durante la reinicialización, un `dtau` menor ni un espesor de reinicialización menor; **no está resuelto**, las pruebas solo acotan que no crezca (< 15 %).
+  **Sin hacer en M6:** tetraedros y elementos cuadráticos (Taylor–Hood 3D), caja gruesa frente a `HeleShawFilling` o a una referencia de la literatura, térmico en 3D, curvatura 3D del conjunto de nivel
+  (solo plana), escalado de coste (0.18 s por paso con 512 elementos, 0.31 con 960; el sistema se reconstruye cada paso) y la causa de la inestabilidad en z.

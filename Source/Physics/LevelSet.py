@@ -198,8 +198,8 @@ class LevelSet:
             rhs = self._scatter(np.einsum('eg,egia,ega->ei', disc.detJw, disc.B, flux))
             return self._mass_lu.solve(rhs)
 
+        n_gauss = disc.interpolate(self.normal(phi))               # frozen over the whole reinitialization (Olsson & Kreiss): see the 3D note above
         for _ in range(steps):
-            n_gauss = disc.interpolate(self.normal(phi))           # frozen over the step
             k1 = rate(phi, n_gauss)
             k2 = rate(phi + dtau * k1, n_gauss)
             phi = phi + 0.5 * dtau * (k1 + k2)

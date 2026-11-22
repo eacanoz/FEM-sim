@@ -74,6 +74,15 @@ Validación (`Test/test_mold_filling_thermal.py`, rendija de 2 mm, ley Cross–W
 
 La presión en la compuerta frente a la posición media del frente da −6 % con una ley muy adelgazante aunque el gradiente local sea exacto: es el error de la pared de la sección 3, así que las pruebas comparan gradientes locales.
 
-## 6. Límites
+## 6. 3D (M6, parcial)
+
+Funciona con hexaedros (hex8) sin cambiar la interfaz: las caras de contorno (`mesh.boundary_faces`) entran como las aristas en 2D. Dos precauciones:
+
+- `flow.viscous_projection = False`: el esfuerzo recuperado por parches de PSPG rompía la invariancia en z de una losa (u_x variaba un 6 % entre planos de simetría) y costaba 5 veces más tiempo por paso. Sin él la pendiente de la presión es menos precisa.
+- La reinicialización amplifica el ruido de redondeo de los modos transversales (1e-15 a 1e-2 en diez pasos) hasta saturar en unos pocos por ciento de `phi`; sin reinicializar no aparece. No hay solución todavía.
+
+Validación (`Test/test_mold_filling_3d.py`): losa 2 × 0.5 × 0.1 con simetría en z, gradiente a −5.3 % de la lubricación con 8 elementos de alto; conducto rectangular 0.5 × 0.3 con el perfil exacto de la serie, gradiente a −2.2 % del que corresponde al caudal que entra. Coste: 0.18 s por paso con 512 elementos, 0.31 con 960.
+
+## 7. Límites
 
 Plano y Q1/P1 (axisimétrico y Taylor–Hood sin probar); sin línea de soldadura, 3D (M6), aire atrapado ni venteo parcial; la forma del frente no se ha comparado con una referencia de la literatura ni con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano); el error de la pared es de primer orden; el sistema se reconstruye en cada paso (≈ 0.1 s por paso con 400 elementos, 0.5 s con 1 400 en el caso térmico). Si la razón de viscosidades resulta ser el límite, el siguiente paso es el dominio activo de [PLAN_MULTIFASE](../PLAN_MULTIFASE.md).

@@ -516,6 +516,9 @@ Lo que sigue pendiente:
   calentamiento viscoso. Rendija de 2 mm con paredes a 50 °C: gradiente de presión a +1.1 % (16 elementos de alto) de `HeleShawFilling` térmico entre 5 y 8 mm, +7 % en los 2 a 5 mm de la entrada;
   isotermo a +0.74 % de la integración exacta; energía de la disipación a −2.75 %; `T` conservada en el frente adiabático. `Test/test_mold_filling_thermal.py` (4 pruebas, ~7 min). Sin `rho(T)`,
   presión en la ley, compresibilidad ni cristalización.
+- **Llenado multifase en 3D (etapa M6, parcial):** hex8 con PSPG sin esfuerzo recuperado (`viscous_projection = False`, que en 3D rompía la invariancia en z). Losa con planos de simetría: gradiente a −5.3 % de la lubricación
+  (8 elementos de alto); conducto rectangular con la serie exacta: −2.2 % respecto del caudal que entra. `Test/test_mold_filling_3d.py` (2 pruebas, 34 s). Límite abierto: la reinicialización amplifica el ruido de los modos z
+  hasta un 4 % de `phi`. Sin tetraedros, Taylor–Hood, térmico 3D ni referencia de caja gruesa.
 - **Viscoelástico no isotermo (`ve.setTemperatureShift`, `ve.setViscousHeating`):** λ y μ_p con a_T(T) (`Rheology.wlf_shift`, `arrhenius_shift`;
   `Fitting.fit_wlf` da C1 y C2), G constante; el calentamiento es `fraction` · τ : ∇u (1: elasticidad entrópica). El solvente lleva su ley en T y
   `flow.setViscousHeating` aparte. Sin desplazamiento vertical (ρT / ρ_ref T_ref = 1); `inelasticEquivalent` no lo incluye. Reómetro capilar
