@@ -28,7 +28,7 @@ from Source.Simulation.Discretization import Discretization
 
 class LevelSet:
 
-    def __init__(self, mesh, epsilon=None, axisymmetric=False, order=None):
+    def __init__(self, mesh, epsilon=None, axisymmetric=False, order=None, tangential_diffusion=None):
 
         """mesh: the mesh of the study. epsilon: thickness of the interface (default: half the mean element size). axisymmetric: integrals with r
         (x = r), for volume() and interface_length(); curvature() is planar only."""
@@ -43,6 +43,7 @@ class LevelSet:
         self.phi = np.zeros(self.n)
         self.M = self._assemble(ops.mass(disc, 1.0))
         self._mass_lu = spla.splu(self.M.tocsc())
+        self.tangential_diffusion = (0.0 if disc.dim == 2 else 1.0) if tangential_diffusion is None else float(tangential_diffusion)   # beta of reinitialize
 
     # ----- helpers -----
 
@@ -184,21 +185,29 @@ class LevelSet:
     def reinitialize(self, steps=2, dtau=None, epsilon=None, clip=False):
 
         """Steps of the conservative reinitialization (Heun in pseudo-time) that restore the profile of thickness eps without moving the
-        interface much and keeping the integral of phi. dtau: default 0.2 h_min (stable to about 0.4: 0.25 restores a profile three times too thick in 50 steps, 0.6 diverges). clip=True first clips phi to [0, 1], which is not conservative: the tails of the transport (undershoots of 1 to 4 %) add up to a large mass over a long march (+9 % in a revolution of Zalesak); the default leaves them."""
+        interface much and keeping the integral of phi. In 3D the compression amplified the rounding noise of the transverse modes of the interface (1e-15
+        to 1e-2 in ten steps of a filling) when the profile was thicker than the steady one: the flux phi (1 - phi) n of a perturbed flat interface moves it like an
+        anti-diffusion, in proportion to the excess thickness. The diffusion of the equation acts only along the normal; tangential_diffusion = beta adds beta times
+        its tangential part, eps (grad phi - (grad phi . n) n): beta = 1 is the isotropic diffusion of the original scheme (Olsson & Kreiss 2005), which stabilizes those modes and
+        smooths the interface by its curvature (a small shrinkage of a bump); 0 is the one of 2007. Default: 0 in 2D, 1 in 3D. clip=True first clips phi to [0, 1], which is not conservative: the tails of the transport (undershoots of 1 to 4 %) add up to a large mass over a long march (+9 % in a revolution of Zalesak); the default leaves them."""
 
         disc = self.disc
         eps = self.epsilon if epsilon is None else float(epsilon)
-        dtau = 0.2 * float(self.h.min()) if dtau is None else float(dtau)
+        dtau = 0.2 * float(self.h.min()) / (1.0 + self.tangential_diffusion) if dtau is None else float(dtau)     # the explicit diffusion of beta > 0 needs half of it
         phi = np.clip(self.phi, 0.0, 1.0) if clip else self.phi.copy()
 
         def rate(p, n_gauss):
             pg = disc.interpolate(p)
             g = disc.gradient(p)
-            flux = (pg * (1.0 - pg))[..., None] * n_gauss - eps * np.einsum('ega,ega->eg', g, n_gauss)[..., None] * n_gauss
+            normal_part = np.einsum('ega,ega->eg', g, n_gauss)[..., None] * n_gauss
+            pc = np.clip(pg, 0.0, 1.0)                              # phi (1 - phi) of the overshoots of the transport (phi = 1.04) is negative and, with a normal that is a unit vector of noise where phi is flat, drove the transverse modes
+            flux = (pc * (1.0 - pc))[..., None] * n_gauss - eps * (normal_part + beta * (g - normal_part))
             rhs = self._scatter(np.einsum('eg,egia,ega->ei', disc.detJw, disc.B, flux))
             return self._mass_lu.solve(rhs)
 
-        n_gauss = disc.interpolate(self.normal(phi))               # frozen over the whole reinitialization (Olsson & Kreiss): see the 3D note above
+        n_nodes = self.normal(phi)
+        n_gauss = disc.interpolate(n_nodes)                        # frozen over the whole reinitialization (Olsson & Kreiss)
+        beta = self.tangential_diffusion
         for _ in range(steps):
             k1 = rate(phi, n_gauss)
             k2 = rate(phi + dtau * k1, n_gauss)
@@ -212,7 +221,7 @@ class LevelSet:
         wall (nodes that share an element), a zero normal gradient. On the wall u = 0, so the transport cannot change phi there and the melt would never wet it:
         a layer of air-like cells along the wall that lubricates the flow (the pressure gradient came out 15 % low). The level set itself is left alone:
         setting those values in it creates melt (the volume went 17 % off); correcting that with a uniform shift of the interface, or tying them
-        inside the system (phi = P x, test functions P^T v), kept the mass but the front fingered or went noisy (an air layer along the wall; the pressure
+        inside the system (phi = P x, test functions P^T v; retried after the fix of the reinitialization) kept the mass but left a stagnant layer of the two rows next to the wall (an air layer along the wall; the pressure
         gradient 25 % off). The price of leaving it alone is that the melt of the wall nodes is not counted in the integral of phi: the front of the flow is
         ahead of the one that the volume gives by about the share of the wall nodes (h / H, first order: +8 % in the speed with 10 elements across, +5 % with 20). free_nodes: nodes that are never tied (the gate). Returns (nodes, W) for apply_wall_average."""
 

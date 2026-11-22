@@ -97,10 +97,10 @@ def mass_error(filling, v0):
 def test_slab_with_symmetry_planes_is_the_2d_slit():
 
     """Slab 2 x 0.5 x 0.1 with symmetry planes at z = 0 and z = 0.1 (hex8, 8 elements across the gap): the pressure gradient of the full melt is the
-    lubrication one, 12 mu U / H^2 (about -5 % here, +2.2 % in the 2D slit with 10 elements: without the recovered viscous stress the pressure of PSPG
-    is less accurate), the volume follows the flow, and what varies across z stays small. It would not vary at all in an exact scheme: the reinitialization of
-    the level set amplifies the rounding noise of the z modes (1e-15, 1e-2 after ten steps) until it saturates at a few percent (dtau and the thickness
-    of the reinitialization do not remove it, without reinitializing it does not appear)."""
+    lubrication one, 12 mu U / H^2 (-0.3 % with 8 elements across the gap), the volume follows the flow, and nothing varies across z (to 1e-13): the
+    reinitialization used to amplify the rounding noise of the z modes (1e-15 to 1e-2 in ten steps) because the overshoot of phi in the melt (phi = 1.04, where
+    phi (1 - phi) < 0) drove the compression with a normal that is noise where phi is flat; the coefficient is now clipped to [0, 1] and the 3D reinitialization has
+    the tangential diffusion of the original scheme. That noise also cost 5 % of the pressure gradient."""
 
     L, H, W, U, mu = 2.0, 0.5, 0.1, 1.0, 2.0
     mesh = Mesh()
@@ -114,18 +114,18 @@ def test_slab_with_symmetry_planes_is_the_2d_slit():
     exact = 12 * mu * U / H ** 2
     xyz = filling.ls.disc.node_xy
     across = max(np.abs(filling.ls.phi[np.abs(xyz[:, 2] - z) < 1e-9] - filling.ls.phi[np.abs(xyz[:, 2]) < 1e-9]).max() for z in (W / 2, W))
-    across_u = max(np.abs(u[np.abs(xyz[:, 2] - W / 2) < 1e-9] - u[np.abs(xyz[:, 2]) < 1e-9]).max(), 0.0)
+    across_u = np.abs(u[np.abs(xyz[:, 2] - W / 2) < 1e-9] - u[np.abs(xyz[:, 2]) < 1e-9]).max()
     mass = mass_error(filling, filling.v0)
     print(f"   dp/dx {-g / exact - 1:+.2%} of lubrication, variation across z: phi {across:.1e}, u {across_u:.1e}, mass {mass / (H * W):.1e}; "
           f"front {front:.3f}, {steps} steps, {seconds:.0f} s ({seconds / steps:.2f} s per step, {len(mesh.EL)} elements)")
-    assert abs(-g / exact - 1) < 0.08
-    assert across < 0.15 and across_u < 0.05
+    assert abs(-g / exact - 1) < 0.02
+    assert across < 1e-8 and across_u < 1e-8
     assert mass < 5e-3 * H * W
 
 
 def test_rectangular_duct_against_the_series():
 
-    """Duct 0.5 x 0.3 (no slip on its four walls) filled with the exact profile of the fully developed flow: the pressure gradient in the full part is
+    """Duct 0.5 x 0.3 (no slip on its four walls) (no slip on its four walls) filled with the exact profile of the fully developed flow: the pressure gradient in the full part is
     the one that the series solution gives for the flow rate that enters (hex8, 8 x 5 elements in the section: the profile sampled at the nodes carries
     6 % less than the exact one, and the gradient follows the flow rate that enters)."""
 

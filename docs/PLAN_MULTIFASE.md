@@ -133,3 +133,18 @@ M1 se acota a lo que M4 usa: transporte con SUPG, reinicialización y recuperaci
   durante la reinicialización, un `dtau` menor ni un espesor de reinicialización menor; **no está resuelto**, las pruebas solo acotan que no crezca (< 15 %).
   **Sin hacer en M6:** tetraedros y elementos cuadráticos (Taylor–Hood 3D), caja gruesa frente a `HeleShawFilling` o a una referencia de la literatura, térmico en 3D, curvatura 3D del conjunto de nivel
   (solo plana), escalado de coste (0.18 s por paso con 512 elementos, 0.31 con 960; el sistema se reconstruye cada paso) y la causa de la inestabilidad en z.
+- **Pendientes de M1–M6 atendidos (2026-11-22).**
+  - **Inestabilidad de la reinicialización en 3D: resuelta.** La causa no era la normal ni el paso: el transporte deja un sobreimpulso de `phi` en el fundido (1.04), donde `φ(1−φ) < 0`, y la
+    normal (un vector unitario) es ruido donde `phi` es plano; el flujo de compresión `φ(1−φ)n` amplificaba los modos transversales (1e-15 a 1e-2 en diez pasos, ×100 por cada 5 pasos). Se
+    corrigió con el coeficiente recortado a [0, 1] (`np.clip` solo en el flujo de compresión) y con la difusión tangencial del esquema original (`tangential_diffusion`, 1 en 3D, 0 en 2D, con
+    `dtau` a la mitad). La losa 3D queda invariante en z a 1e-14 (antes 4 %) y su gradiente de presión pasó de −5.3 % a **−0.28 %**: el ruido costaba la precisión. Cambios que no sirvieron:
+    normal fija durante la reinicialización, `dtau` menor, espesor menor, suavizar la normal (empeoró). En 2D el recorte movió la pendiente de la presión frente al frente de +1.1 % a +3.2 %
+    (tolerancia de esa prueba a 5 %); la térmica salió igual o mejor (+2.65 % frente a Hele-Shaw).
+  - **Axisimétrico: probado.** Tubo de radio 0.25 llenado por el eje (8 elementos en el radio): gradiente de presión a −0.24 % de Hagen–Poiseuille, caudal a −0.5 %, masa a 8e-5.
+    `test_axisymmetric_tube`.
+  - **Error de la pared (frente +5–8 %): sin resolver.** Se reintentó atar los nodos de la pared dentro del sistema con la reinicialización ya corregida: la capa de dos filas junto a la pared sigue estancada (frente
+    en x ≈ 0.97 frente a 1.9 en el centro), así que no era ruido. Una malla graduada hacia la pared (cosenos) no se pudo evaluar con la medida de frente por filas (da velocidades sin sentido).
+  - **Térmico 3D: probado a mano** (`Test/manual/mold_filling_3d_thermal.py`, 1 440 elementos, 187 pasos, 16 minutos: 5 s por paso con 23 iteraciones de Newton, no entra en `run_tests.py`). El gradiente de presión a 5–8 mm
+    es −68.9 MPa/m, a −4.4 % del 2D extruido (−72.1) y a −1.8 % de Hele-Shaw (−70.2). **Sin explicar:** la temperatura máxima sale 258 °C frente a 240.7 °C del 2D con el mismo caso; no se investigó dónde.
+  - **Siguen sin hacer:** línea de soldadura y cavidad con obstáculo, forma del frente frente a una referencia de la literatura, tetraedros y Taylor–Hood 3D, caja gruesa frente a una
+    referencia, `rho(T)` y presión en la ley del fundido, razón de viscosidades menor que 1e-3, coste (el sistema se reconstruye en cada paso), `viscous_projection` en 3D (rompe la invariancia en z).
