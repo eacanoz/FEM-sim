@@ -503,6 +503,15 @@ Lo que sigue pendiente:
 - **Remallado 2D y transferencia de campos (`Source/Pre_processing/Remesh.py`, `march_remeshing`):** malla nueva desde el contorno actual por los grupos con nombre,
   interpolación de los campos, disparo por calidad (`scaled_jacobian`) o cada N pasos. Gota de Rayleigh con 4 remallados: 2.4430 frente a 2.4495 (0.27 %), área a 3e-5.
   Sin 3D, sin transferencia conservativa.
+- **Conjunto de nivel conservativo (`Source/Physics/LevelSet.py`, etapa M1 de `docs/PLAN_MULTIFASE.md`):** `phi` en [0, 1] transportado con Crank–Nicolson y SUPG y
+  reinicializado con la ecuación conservativa de Olsson y Kreiss (conserva la integral de `phi` a 1e-15); normal, curvatura, `delta`, longitud de interfaz y espesor.
+  Disco ranurado de Zalesak, una vuelta: error L1 sobre el área del disco 0.177 (32²) y 0.140 (48²) en cuadriláteros, 0.157 en triángulos (40²); área a 0.3 %;
+  traslación con error L1 que baja 2.3 veces al afinar; curvatura de un círculo a 0.5 %. `Test/test_level_set.py` (9 pruebas). Sin propiedades `rho(phi)`, `mu(phi)`
+  ni tensión superficial (M2), sin axisimétrico probado ni 3D probado.
+- **Llenado multifase fundido–aire (`Source/Physics/MoldFilling.py`, etapa M4a):** `Model(psc=[ff, Phase])` con `MeltAirViscosity` (aire de viscosidad 1e-3 la del fundido, saliendo
+  por un contorno a p = 0), Stokes en cada paso y `LevelSet` conservativo para el frente. Rendija 2 × 0.5 con 10 elementos de alto: pendiente de la presión 2.2 % sobre la lubricación,
+  ley de potencia 0.85 %, masa 1e-4, frente estacionario con la condición cinemática a 0.09 U. Límite: la pared. El fundido de los nodos de la pared no entra en la integral
+  de `phi` y el frente interior va +8 % (+5 % con 20 elementos). `Test/test_mold_filling.py` (5 pruebas). Plano y Q1/P1; sin línea de soldadura, 3D, temperatura ni compresibilidad.
 - **Viscoelástico no isotermo (`ve.setTemperatureShift`, `ve.setViscousHeating`):** λ y μ_p con a_T(T) (`Rheology.wlf_shift`, `arrhenius_shift`;
   `Fitting.fit_wlf` da C1 y C2), G constante; el calentamiento es `fraction` · τ : ∇u (1: elasticidad entrópica). El solvente lleva su ley en T y
   `flow.setViscousHeating` aparte. Sin desplazamiento vertical (ρT / ρ_ref T_ref = 1); `inelasticEquivalent` no lo incluye. Reómetro capilar

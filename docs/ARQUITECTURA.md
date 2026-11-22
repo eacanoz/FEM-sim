@@ -238,6 +238,10 @@ El plan completo de fluidos está en [PLAN_FLUIDOS.md](PLAN_FLUIDOS.md).
   `SAViscosity` (μ + ρν̃f_v1) leída del campo `nut` (`ff.setViscosityLaw(ley, temperature='nut')`: el segundo argumento
   de una ley es cualquier campo escalar). `setWalls(aristas)` fija ν̃ = 0 y mide la distancia; `derived_fields`:
   `eddy_viscosity`. Solo 2D plano.
+- **Multifase (M1, [PLAN_MULTIFASE.md](PLAN_MULTIFASE.md)):** `Physics/LevelSet.py` (`LevelSet(mesh)`, auxiliar sin `part_name`) transporta un conjunto de nivel conservativo
+  `phi` en [0, 1] (interfaz en 1/2) con la velocidad que se le da en cada paso y lo reinicializa; ver [fisicas/conjunto_de_nivel.md](fisicas/conjunto_de_nivel.md).
+- **Llenado multifase (M4a):** `Physics/MoldFilling.py`: `Phase` (campo `phi` sin ecuación, fijado con `set_dirichlet`, parte `phase`), `MeltAirViscosity` (ley de `ff` que lee `phi`) y
+  `MoldFilling(model, levelset, gate_edges, wall_edges)` que alterna `model.solve()` (Stokes) y `LevelSet.advance(..., conservative=True)`. Ver [fisicas/llenado_multifase.md](fisicas/llenado_multifase.md).
 - **Falta:** k-ω SST (Etapa 16b), elementos de orden mixto (`quad9`, `tri6`) y
   `DofLayout` con nodos distintos por campo (Taylor–Hood), estado interno para plasticidad.
 

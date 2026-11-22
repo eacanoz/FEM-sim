@@ -1,0 +1,113 @@
+# Plan: simulación multifase
+
+Escrito el 2026-11-22 sobre `test-branch` (commit `2a38b15`). Foco de aplicación heredado: **procesamiento de polímeros** (llenado de molde fundido–aire,
+coextrusión, mezclas, burbujas/espuma como caso secundario). Se leen primero `docs/ESTADO.md`, `docs/PLAN_MALLA_MOVIL.md`, `docs/PLAN_3D.md` (fase 6) y
+`docs/fisicas/superficie_libre.md`.
+
+## Punto de partida (lo que ya existe)
+
+| Pieza | Dónde | Sirve para |
+|---|---|---|
+| Flujo incompresible Q1/P1 (PSPG) y Taylor–Hood, 2D, axisimétrico y 3D; transitorio BDF2; no newtoniano Cross–WLF; calor acoplado | `FluidFlow.py` (`ff`), `Rheology.py` | el solver monofásico de cada fase |
+| Leyes de viscosidad con **cualquier campo escalar** como segundo argumento (`setViscosityLaw(ley, temperature='nut')`) | `FluidFlow.py` | `μ(φ)` sin tocar el flujo |
+| Convección monolítica de un campo por la velocidad calculada, con SUPG y bloques cruzados | `FieldConvectionTerm` (`Physics.py`) | transporte de `φ` o de la concentración |
+| Superficie libre transitoria con ALE: tensión superficial, gravedad, línea de contacto, remallado 2D | `MovingFreeSurface.py`, `MeshMotion.py`, `ALE.py`, `Remesh.py` | **seguimiento de interfaz** (interfaz que coincide con la malla) |
+| Llenado de molde fundido–aire en plano medio (frente por volúmenes de control) | `HeleShaw.py` | referencia para validar el llenado multifase |
+| Fuerza de membrana de tensión superficial (`addBC_FreeSurfaceEdges`, `_surface_tension_matrix`) | `FluidFlow.py` | tensión superficial en cualquier método |
+| Boussinesq y flotación | `setBoussinesq` | primer acoplamiento de densidad variable |
+
+Lecciones ya registradas que condicionan el diseño:
+
+1. En `HeleShaw.py` un **conjunto de nivel con salto de viscosidad de 10⁴** y velocidad de mezcla no fue fiable (frente 1.5 % lento o 4.6 % rápido según
+   cómo se reconstruía la velocidad en los elementos cortados). No se puede copiar tal cual: hay que tratar el salto de propiedades con cuidado.
+2. En polímeros el aire es casi inviscido y la tensión superficial es despreciable frente a la viscosa (Ca ≫ 1): el aire se comporta como **vacío con
+   presión de venteo**, no como un segundo fluido que haya que resolver. Esto abre un atajo (etapa M4).
+3. Sin tipos de elemento mixtos ni presión discontinua en una interfaz conforme: el seguimiento de interfaz con salto de presión (γκ) exige duplicar los
+   grados de presión en la interfaz o presión discontinua por elemento. Es el riesgo principal de la etapa M3.
+
+## Decisiones propuestas (a confirmar)
+
+| Tema | Propuesta | Motivo |
+|---|---|---|
+| Método principal | **Captura de interfaz con conjunto de nivel conservativo** (`φ ∈ [0, 1]`, tipo Olsson–Kreiss) en malla fija, con reinicialización por EDP | cambia de topología (soldaduras, fusión, rotura), 3D directo, reutiliza `FieldConvectionTerm` y la malla fija |
+| Método de contraste | **Seguimiento de interfaz ALE** con lo ya hecho (`MovingFreeSurface`), extendido a dos fluidos | exacto para saltos de viscosidad altos y sin difusión de interfaz; sirve de referencia y de respaldo si el conjunto de nivel falla con saltos de 10⁴ |
+| Propiedades | `ρ(φ)` lineal, `μ(φ)` armónica (o geométrica) sobre un Heaviside suavizado de ancho ~1.5 h; ambas opciones expuestas | la armónica se comporta mejor con saltos grandes |
+| Tensión superficial | forma débil de la fuerza de membrana `∫ γ (I − n⊗n):∇v δ_ε` (sin curvatura explícita) | evita calcular `κ` por derivadas segundas; mismo enfoque que la membrana de `FreeSurface` |
+| Llenado de molde | aire como **vacío** (`p = p_venteo`) mediante dominio activo por `φ`, no como fluido | evita el salto de 10⁴; ver M4 |
+| Fuera de alcance | compresibilidad del aire atrapado, cambio de fase, bicomponente con reacción, LES | decidir más adelante |
+
+## Etapas
+
+Cada etapa lleva pruebas (`Test/test_multiphase_*.py`, registradas en `run_tests.py`), documentación (`README.md`, `docs/ARQUITECTURA.md`,
+`docs/ESTADO.md`, esta página) y petición de commit.
+
+| Etapa | Contenido | Validación |
+|---|---|---|
+| **M0. Mezcla miscible (sin interfaz)** | `Model(psc=[ff, mt])` con `μ(c)` por ley de viscosidad y `ρ(c)` en la inercia; comprobar que la densidad variable es consistente con `∇·u = 0` (si no, añadir el término de transporte de `ρ`) | Couette y Poiseuille de dos capas (exactos con viscosidad por tramos, difusión pequeña); coextrusión en canal: perfil de interfaz frente a la solución de dos capas; conservación de masa de cada especie |
+| **M1. Núcleo del conjunto de nivel** | `Source/Physics/LevelSet.py`: transporte con SUPG (`FieldConvectionTerm`), reinicialización conservativa (pseudo-tiempo), Heaviside suavizado, `ρ(φ)` y `μ(φ)`, normal y curvatura recuperadas por parches (`Discretization.recovery`); salida VTK y campos derivados (`phi`, `interface`) en `Post_processing` | Zalesak (disco rotatorio) y torbellino con inversión temporal: pérdida de área y error de forma frente al tiempo y a h; orden de convergencia de la interfaz |
+| **M2. Dos fluidos con tensión superficial** | acoplamiento `ff` + `LevelSet` monolítico o por pasos (decidir con una medida); fuerza superficial débil; gravedad; presión de referencia; 2D, axisimétrico | gota estática: salto de Laplace y **corrientes espurias** (Ca·Re de la velocidad residual); oscilación de Rayleigh frente a la ya validada con ALE (0.3 %); burbuja ascendente de Hysing et al. (casos de referencia 1 y 2: tomar los valores de la fuente, no de memoria); Rayleigh–Taylor |
+| **M3. Seguimiento de interfaz ALE de dos fluidos** | extender `MovingFreeSurface` a una interfaz fluido–fluido: dos regiones (`mesh.regions`), salto de tensión, presión discontinua en la interfaz (duplicar DOF de presión en sus nodos o P0 por elemento adyacente), remallado 2D existente | misma gota y burbuja que M2: los dos métodos deben coincidir; viscosidad 10⁴ entre fases (aquí es la prueba que M2 puede no pasar). **Puerta de decisión:** si M2 falla con 10⁴ y M3 no, el llenado se hace por M4 y M3 queda para fluidos de viscosidad comparable |
+| **M4. Llenado de molde fundido–aire** | dominio activo: el sistema se resuelve en los elementos con `φ` por encima de un umbral, con presión de venteo en la frontera libre (tracción normal impuesta de forma débil o de Nitsche) y la velocidad extendida al exterior; frente transportado con el conjunto de nivel; paredes con deslizamiento o no deslizamiento; flujo fuente (caudal) en la entrada | cavidad delgada plana frente a `HeleShawFilling` (presión de entrada, tiempo de llenado, forma del frente); **flujo de fuente** (*fountain flow*) en un canal frente a la solución de referencia de la literatura y a la temperatura del frente del Hele-Shaw; conservación de masa; soldadura de dos frentes |
+| **M5. Térmica y reología de polímero** | convección de `T` con `μ(γ̇, T)` Cross–WLF solo en el fundido, calentamiento viscoso, capa congelada por umbral, pared a `T` fija o con coeficiente | los de `HeleShaw` térmico (perfil de `T(z)`, capa congelada); balance de energía; comparación con `Ejemplo_Llenado_Carcasa_Canal_Frio` en una sección gruesa |
+| **M6. 3D** | M2 y M4 en 3D (`tet10`/`hex8`), reinicialización y recuperación por parches 3D; solver de punto de silla de `IterativeSolver` | burbuja ascendente 3D y llenado de una caja gruesa frente a `HeleShaw` y a M4 en 2D; escalado de coste por nodo |
+| **M7. Opcional** | campo de fase (Cahn–Hilliard) para mezclas inmiscibles y coalescencia; línea de contacto dinámica en el método de captura; Marangoni; bicomponente | decidir al cerrar M6 |
+
+**Orden elegido (2026-11-22, prioridad: llenado de molde): M1 → M4 → M5 → M6.** M1 da el transporte de `φ` que M4 necesita. M2 (tensión superficial entre dos
+fluidos) no es necesaria para el llenado, porque la tensión superficial es despreciable frente a la viscosa; se pospone, igual que M0 (mezclas) y M3
+(ALE de dos fluidos). M3 solo se recupera como plan B si el dominio activo de M4 no cierra los casos de validación (p. ej. el flujo de fuente).
+M1 se acota a lo que M4 usa: transporte con SUPG, reinicialización y recuperación de la normal; las propiedades `ρ(φ)`, `μ(φ)` y la tensión superficial quedan para M2.
+
+## Cómo implementarlo con eficacia
+
+- **Medir antes de decidir:** en M2, correr la burbuja de Hysing y una gota con `μ₁/μ₂ = 10²` y `10⁴` con el conjunto de nivel y con ALE; el resultado
+  fija la puerta de M3 en lugar de suponerlo.
+- **Reutilizar:** el transporte de `φ` es `FieldConvectionTerm` (SUPG, tangente automática, ALE ya soportado); las viscosidades por ley ya aceptan un campo
+  escalar; la fuerza de tensión superficial y `boundaryForce` se reaprovechan; el remallado y la transferencia de campos (`Remesh.py`) sirven para M3.
+- **Un término nuevo del flujo se escribe en `FlowKernel.residual`** (su tangente sale por autodiff) y se mantiene la ruta numpy de referencia mientras exista.
+- **Conservación de volumen** como diagnóstico permanente de cada prueba (pérdida relativa de área por paso); reinicialización conservativa o corrección
+  global de masa si hace falta.
+- **Pasos de tiempo:** el `dt` debe respetar el CFL de la interfaz (≈ h/|u|) además de la restricción capilar si no es semiimplícita; ya hay paso adaptativo BDF2.
+- **Riesgos conocidos:** (1) saltos de 10⁴ en `μ` con interfaz difusa; (2) corrientes espurias de la tensión superficial (equilibrar discretamente
+  fuerza y gradiente de presión); (3) presión discontinua en la interfaz con elementos continuos; (4) deriva de `φ` en el transporte con SUPG sin
+  reinicialización.
+
+## Convenciones de trabajo (las de este proyecto)
+
+- Hablar en español. Implementar, validar y documentar; **pedir aprobación antes de cada commit; nunca push**. Informar con honestidad lo que no se logró y lo que no se verificó.
+- Mensajes de commit en español sin acentos, con el `Co-Authored-By` que indique la sesión.
+- Pruebas con `.venv/Scripts/python.exe run_tests.py`; `docs/` está en `.gitignore`: añadir con `git add -f docs/...`. Salidas generadas (`resultados_vtk`, `Logs`, `.vtu`) no se suben.
+
+## Preguntas abiertas
+
+1. ~~¿Prioridad?~~ Respondida: llenado de molde (M4).
+2. ¿Se necesita 3D en esta ronda o basta 2D/axisimétrico? (M6 es el bloque más caro.)
+3. ¿El aire atrapado y su compresión importan (venteo real)? Si sí, M4 pasa de «vacío» a «aire con presión» y reaparece el salto de viscosidad.
+
+## Avance
+
+- Plan escrito (2026-11-22); prioridad fijada en el llenado de molde (M1 → M4).
+- **M1 hecha (2026-11-22): núcleo del conjunto de nivel.** `Source/Physics/LevelSet.py` (auxiliar, como `FreeSurface`): `advance` (Crank–Nicolson + SUPG, valor fijo
+  en una entrada), `reinitialize` (Olsson–Kreiss con Heun; `dtau` 0.2 h, estable hasta ~0.4 h, diverge a 0.6 h), `march`, y diagnósticos (`volume`, `interface_length`,
+  `thickness`, `normal`, `curvature`, `delta`). `Test/test_level_set.py` (9 pruebas). Resultados y decisiones:
+  - Disco de Zalesak, una vuelta: L1/área 0.177 (32²), 0.140 (48²) en Q4 y 0.157 en T3; área a 0.3 %; espesor del perfil se mantiene en 0.95 eps.
+  - **El recorte de `phi` a [0, 1] antes de reinicializar no es conservativo**: con él el área crecía +9 % en una vuelta (64²); sin él, −0.2 %. Por omisión no se recorta.
+  - La reinicialización conserva la integral de `phi`, no el área nítida: de un perfil muy grueso a uno delgado la interfaz se desplaza (+0.3 % de longitud
+    respecto del círculo del área conservada; con 3 eps de espesor inicial la diferencia sería de +4 %). Conviene inicializar con el espesor correcto.
+  - **Sin hacer:** acoplar con la velocidad de un modelo `ff` (hoy la velocidad se da en cada paso), axisimétrico y 3D probados, mallas cuadráticas, paso adaptativo por CFL,
+    solver iterativo para mallas grandes (hoy `spsolve` en cada paso), `rho(phi)`, `mu(phi)` y tensión superficial (M2).
+- **M4a hecha (2026-11-22): llenado fundido–aire por mezcla (decisión cambiada: no «dominio activo» todavía).** `Source/Physics/MoldFilling.py`: `Phase` (campo `phi`
+  fijado en la malla, `Model(psc=[ff, Phase])`), `MeltAirViscosity` (media armónica fundido–aire, con Heaviside afilado) y `MoldFilling` (Stokes casi estático en cada paso +
+  transporte conservativo del frente). **Por qué se cambió el plan:** el dominio activo exige reconstruir la malla del modelo en cada paso (el `Model` y la `Mesh` son
+  pesados) y resolver la tracción en un contorno que corta elementos, que es donde falló el intento de Hele-Shaw; la mezcla con aire de viscosidad 1e-3 la del fundido
+  se resuelve con `ff` tal cual y permite medir antes de decidir. Resultados (rendija 2 × 0.5, 10 elementos de alto, aire 1e-3): pendiente de la presión en la entrada frente al
+  frente a +2.2 % de la lubricación (12 μU/H²); ley de potencia n = 0.5 a +0.85 %; masa conservada a 1e-4; condición cinemática del frente (u − U e_x)·n con media 0.09 U (frente
+  estacionario de flujo de fuente); aire 1e-2 da −6 %. `Test/test_mold_filling.py` (5 pruebas), `Test/test_level_set.py` (9). **Hallazgos que costaron:** (1) con media
+  armónica y razón 1e-3 las colas de `phi` (1e-2 a 1e-3) ablandan el fundido: hace falta un Heaviside afilado (`sharpness = 3`); (2) la forma conservativa del transporte
+  (`conservative=True`, término `phi div u`) es necesaria: la velocidad Q1/P1 con PSPG no es solenoidal y la forma advectiva perdía 3 % de masa; (3) **la pared:** u = 0 en ella
+  impide que el transporte moje los nodos, y esa capa de aire pegada a la pared lubrica el flujo (presión −15 %); fijar `phi` de la pared tras cada paso crea fundido (+17 % de
+  volumen), corregir con un desplazamiento global o atar los nodos dentro del sistema dio dedos de aire o ruido (±25 %). Se usa un `phi` de pared promediado solo para la
+  viscosidad (`LevelSet.wall_average`) y el conjunto de nivel queda intacto: **error de primer orden**, el frente interior va un +8 % más rápido con 10 elementos de alto y
+  +5 % con 20, porque el fundido de los nodos de la pared no entra en la integral de `phi`.
+  **Sin hacer en M4:** comparación directa con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano), forma del frente frente a una referencia de la literatura,
+  línea de soldadura, cavidad con obstáculo, axisimétrico, aire atrapado/venteo parcial, elementos Taylor–Hood (solo Q1/P1 probado), razón de viscosidad menor que 1e-3,
+  coste (≈ 0.1 s por paso en 400 elementos; el sistema se reconstruye en cada paso).
