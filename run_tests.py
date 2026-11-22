@@ -54,6 +54,7 @@ SUITES = [
     "Test/test_mold_filling.py",
     "Test/test_mold_filling_thermal.py",
     "Test/test_mold_filling_3d.py",
+    "Test/test_mold_filling_weld.py",
     "Test/test_compressible.py",
     "Test/test_hele_shaw.py",
     "Test/test_hele_shaw_thermal.py",

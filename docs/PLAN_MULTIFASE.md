@@ -148,3 +148,15 @@ M1 se acota a lo que M4 usa: transporte con SUPG, reinicialización y recuperaci
     es −68.9 MPa/m, a −4.4 % del 2D extruido (−72.1) y a −1.8 % de Hele-Shaw (−70.2). **Sin explicar:** la temperatura máxima sale 258 °C frente a 240.7 °C del 2D con el mismo caso; no se investigó dónde.
   - **Siguen sin hacer:** línea de soldadura y cavidad con obstáculo, forma del frente frente a una referencia de la literatura, tetraedros y Taylor–Hood 3D, caja gruesa frente a una
     referencia, `rho(T)` y presión en la ley del fundido, razón de viscosidades menor que 1e-3, coste (el sistema se reconstruye en cada paso), `viscous_projection` en 3D (rompe la invariancia en z).
+- **Línea de soldadura y obstáculo: hecho (2026-11-22).** `Test/test_mold_filling_weld.py` (1 prueba, 63 s): placa 2 × 1 con un agujero circular de radio 0.2 (malla de triángulos de gmsh, grupos
+  `gate`, `vent`, `walls`, `hole`). El fundido se divide alrededor del agujero, las dos ramas se encuentran detrás y el aire de la estela, que no tiene salida (el único respiradero es el extremo),
+  queda atrapado. Sin referencia de la literatura, se comprueba lo que impone la geometría: el caudal que pasa por encima del agujero y por debajo es 0.495 Q cada uno (0.5 exacto), el frente
+  es simétrico respecto del eje (media 0.013 de `phi`; la malla no lo es), `phi` detrás del agujero 0.04 (bolsa de aire) y 0.72 en el eje más abajo (soldadura), masa a 5e-4. **Sin hacer:**
+  ubicación de la soldadura frente a una referencia o un experimento, aire comprimible o venteo parcial (la bolsa se queda porque el aire es incompresible), temperatura en la soldadura.
+- **Temperatura máxima del térmico 3D (258 frente a 240.7 °C): explicada en parte (2026-11-22).** En un caso 2D más grueso (10 elementos en la longitud por cada fila, ny = 8, frente a 6 mm) la
+  temperatura máxima sale 273 a 279 °C **en el frente** (`phi` ≈ 0.5, a 4 a 5 mm de la compuerta), no en la capa de la pared: es calentamiento viscoso en la zona de mezcla de la interfaz, donde la ley
+  armónica da una viscosidad intermedia y el corte del flujo de fuente es grande, y depende de la malla (240.7 °C con 12 elementos, 258 en el 3D de 12, 273 a 279 con 8). Es un artefacto de la
+  mezcla; afecta a la temperatura de la punta del fundido, no al gradiente de presión, que sigue dentro del 5 % de Hele-Shaw. **No resuelto:** limitar la disipación al fundido (hoy `setViscousHeating`
+  usa la misma `mu(phi)` de la mezcla) exige un cambio en `FlowKernel`. **Nuevo hallazgo:** el térmico 3D con 8 elementos en el espesor (1 280 elementos, `L = 8 mm`) **diverge** (desbordamiento de `|u|` y NaN
+  tras unos pasos, el bucle de llenado no termina); con 12 elementos (`Test/manual/mold_filling_3d_thermal.py`) funcionó. Los dos casos no se pudieron comparar con la proyección viscosa de PSPG
+  (el cálculo se detuvo). Hasta entender la divergencia el térmico 3D debe tratarse como no fiable.

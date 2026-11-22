@@ -81,10 +81,16 @@ Funciona con hexaedros (hex8) sin cambiar la interfaz: las caras de contorno (`m
 - `flow.viscous_projection = False`: el esfuerzo recuperado por parches de PSPG rompía la invariancia en z de una losa (u_x variaba un 6 % entre planos de simetría) y costaba 5 veces más tiempo por paso. Sin él la pendiente de la presión es menos precisa.
 - La reinicialización del conjunto de nivel necesita en 3D el recorte de `phi` a [0, 1] en su flujo de compresión (hecho siempre) y la difusión tangencial del esquema original (`LevelSet(tangential_diffusion=1)` por omisión en 3D). Sin ellos el sobreimpulso del transporte (`phi` = 1.04, donde `φ(1−φ) < 0`) amplificaba el ruido de redondeo de los modos transversales (1e-15 a 1e-2 en diez pasos) y costaba un 5 % de la pendiente de presión.
 
-Validación (`Test/test_mold_filling_3d.py`): losa 2 × 0.5 × 0.1 con simetría en z, gradiente a −0.28 % de la lubricación con 8 elementos de alto e invariante en z a 1e-14; conducto rectangular 0.5 × 0.3 con el perfil exacto de la serie, gradiente a −2.2 % del que corresponde al caudal que entra. Coste: 0.18 s por paso con 512 elementos, 0.31 con 960. El térmico 3D solo se probó a mano (`Test/manual/mold_filling_3d_thermal.py`, 16 minutos): gradiente a 5–8 mm −4.4 % del 2D extruido, pero la temperatura máxima sale 258 °C frente a 240.7 °C en 2D, sin explicar.
+Validación (`Test/test_mold_filling_3d.py`): losa 2 × 0.5 × 0.1 con simetría en z, gradiente a −0.28 % de la lubricación con 8 elementos de alto e invariante en z a 1e-14; conducto rectangular 0.5 × 0.3 con el perfil exacto de la serie, gradiente a −2.2 % del que corresponde al caudal que entra. Coste: 0.18 s por paso con 512 elementos, 0.31 con 960. El térmico 3D solo se probó a mano (`Test/manual/mold_filling_3d_thermal.py`, 16 minutos): gradiente a 5–8 mm −4.4 % del 2D extruido, pero la temperatura máxima sale 258 °C frente a 240.7 °C en 2D: es calentamiento viscoso en la zona de mezcla del frente (273 a 279 °C con 8 elementos en 2D), un artefacto de la mezcla. Con 8 elementos en el espesor el térmico 3D diverge: tratarlo como no fiable.
 
 **Axisimétrico** (`Model(..., axisymmetric=True)` y `LevelSet(mesh, axisymmetric=True)`; `x = r`, `y = z`): tubo de radio 0.25 llenado por el eje, gradiente de presión a −0.24 % de Hagen–Poiseuille, caudal a −0.5 %, masa a 8e-5 (`test_axisymmetric_tube`).
 
-## 7. Límites
+## 7. Obstáculos y línea de soldadura
+
+Con una malla de gmsh (triángulos) con grupos nombrados, el agujero entra como una pared más: `walls = boundary_edges('walls') + boundary_edges('hole')`. El fundido se divide, las ramas se
+encuentran detrás del obstáculo y el aire de la estela queda atrapado (es incompresible y no tiene respiradero). `Test/test_mold_filling_weld.py`: placa 2 × 1 con un agujero de radio 0.2; el
+caudal se reparte 0.495 / 0.495 de Q, el frente es simétrico (media 0.013 de `phi`) y la masa se conserva a 5e-4. No hay referencia externa de la posición de la soldadura.
+
+## 8. Límites
 
 Q1/P1 (Taylor–Hood sin probar; plano, axisimétrico y 3D con hexaedros probados); sin línea de soldadura, 3D (M6), aire atrapado ni venteo parcial; la forma del frente no se ha comparado con una referencia de la literatura ni con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano); el error de la pared es de primer orden (atar los nodos de la pared dentro del sistema se reintentó y deja una capa estancada); el sistema se reconstruye en cada paso (≈ 0.1 s por paso con 400 elementos, 0.5 s con 1 400 en el caso térmico). Si la razón de viscosidades resulta ser el límite, el siguiente paso es el dominio activo de [PLAN_MULTIFASE](../PLAN_MULTIFASE.md).
