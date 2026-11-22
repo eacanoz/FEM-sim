@@ -45,12 +45,13 @@ class Phase(physics):
 
 class MeltAirViscosity(ViscosityLaw):
 
-    """mu(gamma2, phi): the harmonic mean of the melt, a number or a ViscosityLaw (without temperature), and the air, mu_air = ratio * mu_melt
-    of the zero shear rate (`reference`) or of the number. The harmonic mean keeps the stress of a layer in series bounded by the soft phase. With a ratio of
-    1e-3 the tails of phi (1e-2 to 1e-3 at a few eps from the front) would already make it soft, so phi enters through a sharpened Heaviside,
-    clip((phi - 1/2) k + 1/2, 0, 1), k = `sharpness`: 0 below 1/2 - 1/(2k) and 1 above 1/2 + 1/(2k)."""
+    """mu(gamma2, [fields of the melt,] phi): the harmonic mean of the melt, a number or a ViscosityLaw, and the air, mu_air = ratio * mu_melt of the
+    zero shear rate (`reference`) or of the number. The last field is phi; the ones before it are passed on to the melt law, so a melt that depends on the
+    temperature is set with ff.setViscosityLaw(MeltAirViscosity(CrossWLF(...), reference=mu0), fields=('T', 'phi')). The harmonic mean keeps the stress
+    of a layer in series bounded by the soft phase. With a ratio of 1e-3 the tails of phi (1e-2 to 1e-3 at a few eps from the front) would already make it
+    soft, so phi enters through a sharpened Heaviside, clip((phi - 1/2) k + 1/2, 0, 1), k = `sharpness`: 0 below 1/2 - 1/(2k) and 1 above 1/2 + 1/(2k)."""
 
-    uses_temperature = True            # it reads a scalar field: phi
+    uses_temperature = True            # it reads a scalar field: phi (with temperature='phi'), or several (fields=)
 
     def __init__(self, melt, ratio=1e-3, reference=None, sharpness=3.0):
         self.melt = melt
@@ -58,15 +59,15 @@ class MeltAirViscosity(ViscosityLaw):
         mu0 = float(melt) if not callable(melt) else float(reference)
         self.mu_air = float(ratio) * mu0
 
-    def __call__(self, gamma2, phi):
-        phi = jnp.clip((phi - 0.5) * self.sharpness + 0.5, 0.0, 1.0)    # the tails of phi (1e-2 to 1e-3) would soften the melt: the weights are 0 or 1 outside the front
-        mu = self.melt if not callable(self.melt) else self.melt(gamma2, 0.0)
+    def __call__(self, gamma2, *fields):
+        phi = jnp.clip((fields[-1] - 0.5) * self.sharpness + 0.5, 0.0, 1.0)    # the tails of phi would soften the melt: the weights are 0 or 1 outside the front
+        mu = self.melt if not callable(self.melt) else self.melt(gamma2, *(fields[:-1] or (0.0,)))
         return 1.0 / (phi / mu + (1.0 - phi) / self.mu_air)
 
 
 class MoldFilling:
 
-    def __init__(self, model, levelset, gate_edges, wall_edges=None):
+    def __init__(self, model, levelset, gate_edges, wall_edges=None, speed=1.0):
 
         """model: Model(psc=[ff, Phase]) with its boundary conditions (the gate as a velocity or a flow rate, walls, vents as outlet edges at p = 0), the
         MeltAirViscosity set (ff.setViscosityLaw(law, temperature='phi')) and its solver configured as a steady study. levelset: a LevelSet on the
@@ -78,6 +79,8 @@ class MoldFilling:
         self.gate_edges = [tuple(e) for e in gate_edges]
         self.gate = np.unique(np.ravel(self.gate_edges))
         self.wall = None if wall_edges is None else levelset.wall_average(wall_edges, free_nodes=self.gate)
+        self.thermal = 'T' in model.layout.names
+        self.speed = float(speed)                  # the speed that sets the first time step of a thermal study (afterwards the last one)
         self.t = 0.0
         self.history = []
         self._sync()
@@ -94,13 +97,38 @@ class MoldFilling:
         self.model.solve()
         return np.array(self.model.sol['u']), np.array(self.model.sol['p'])
 
+    def _flow_and_heat_step(self, dt):
+
+        """With the heat physics in the model (Model(psc=[ff, ht, Phase]), ht.setVelocity('u'), SUPG, the flow with the law of the melt on 'T' and 'phi' and
+        setViscousHeating): one step of implicit Euler of the monolithic system u, p, T from the present state, the front held at its position (phi fixed). The
+        flow has no inertia, so its rows are algebraic (quasi static) and only T has a time derivative."""
+
+        from Source.enums import StudyType
+        model = self.model
+        if model.solverOptions is None:
+            model.solverConfiguration()
+        model.solverOptions.update({'Study': StudyType.transient, 'Time Discretization': 1.0, 'Time Scheme': 'theta', 'Time Step': float(dt),
+                                    'Time': float(dt), 'Adaptive Tolerance': None, 'Type': None})
+        model.solverOptions['Type detected'] = True
+        self._sync()
+        model.solve()
+        state = model.layout.split(np.array(model._state()))
+        return np.array(state['u']), np.array(state['p'])
+
     def step(self, dt=None, cfl=0.5, reinit_steps=2):
 
-        """One step: the flow of the present front, then the front moves dt (default: cfl h / |u|max). Returns dt."""
+        """One step: the flow of the present front (with the temperature, one implicit step of dt of the whole system), then the front moves dt (default:
+        cfl h / |u|max, with the last speed for a thermal study). Returns dt."""
 
-        u, p = self.solve_flow()
+        if self.thermal:
+            if dt is None:
+                dt = cfl * float(self.ls.h.min()) / max(self.speed, 1e-300)
+            u, p = self._flow_and_heat_step(dt)
+        else:
+            u, p = self.solve_flow()
         self.flow_in = -self.flow.flowRate(self.gate_edges, u) / (2.0 * np.pi if self.ls.disc.axisymmetric else 1.0)     # the flow rate is inward: negative
         speed = np.linalg.norm(u, axis=1).max()
+        self.speed = float(speed)
         if dt is None:
             dt = cfl * float(self.ls.h.min()) / max(speed, 1e-300)
         self.ls.advance(u, dt, fixed=(self.gate, np.ones(len(self.gate))), conservative=True)

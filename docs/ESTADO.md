@@ -512,6 +512,10 @@ Lo que sigue pendiente:
   por un contorno a p = 0), Stokes en cada paso y `LevelSet` conservativo para el frente. Rendija 2 × 0.5 con 10 elementos de alto: pendiente de la presión 2.2 % sobre la lubricación,
   ley de potencia 0.85 %, masa 1e-4, frente estacionario con la condición cinemática a 0.09 U. Límite: la pared. El fundido de los nodos de la pared no entra en la integral
   de `phi` y el frente interior va +8 % (+5 % con 20 elementos). `Test/test_mold_filling.py` (5 pruebas). Plano y Q1/P1; sin línea de soldadura, 3D, temperatura ni compresibilidad.
+- **Llenado multifase con temperatura (etapa M5):** `Model(psc=[ff, ht, Phase])`, un paso implícito de `u`, `p`, `T` y luego el frente; ley Cross–WLF del fundido con `fields=('T', 'phi')`, `k(phi)`,
+  calentamiento viscoso. Rendija de 2 mm con paredes a 50 °C: gradiente de presión a +1.1 % (16 elementos de alto) de `HeleShawFilling` térmico entre 5 y 8 mm, +7 % en los 2 a 5 mm de la entrada;
+  isotermo a +0.74 % de la integración exacta; energía de la disipación a −2.75 %; `T` conservada en el frente adiabático. `Test/test_mold_filling_thermal.py` (4 pruebas, ~7 min). Sin `rho(T)`,
+  presión en la ley, compresibilidad ni cristalización.
 - **Viscoelástico no isotermo (`ve.setTemperatureShift`, `ve.setViscousHeating`):** λ y μ_p con a_T(T) (`Rheology.wlf_shift`, `arrhenius_shift`;
   `Fitting.fit_wlf` da C1 y C2), G constante; el calentamiento es `fraction` · τ : ∇u (1: elasticidad entrópica). El solvente lleva su ley en T y
   `flow.setViscousHeating` aparte. Sin desplazamiento vertical (ρT / ρ_ref T_ref = 1); `inelasticEquivalent` no lo incluye. Reómetro capilar

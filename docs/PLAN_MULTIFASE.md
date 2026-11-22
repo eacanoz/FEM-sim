@@ -111,3 +111,15 @@ M1 se acota a lo que M4 usa: transporte con SUPG, reinicialización y recuperaci
   **Sin hacer en M4:** comparación directa con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano), forma del frente frente a una referencia de la literatura,
   línea de soldadura, cavidad con obstáculo, axisimétrico, aire atrapado/venteo parcial, elementos Taylor–Hood (solo Q1/P1 probado), razón de viscosidad menor que 1e-3,
   coste (≈ 0.1 s por paso en 400 elementos; el sistema se reconstruye en cada paso).
+- **M5 hecha (2026-11-22): temperatura y reología de polímero en el llenado.** `MoldFilling` detecta el campo `T` del modelo (`Model(psc=[ff, ht, Phase])`, `ht.setVelocity('u')` con SUPG,
+  `ff.setViscousHeating`) y en cada paso resuelve **de una vez** `u`, `p` y `T` (Euler implícito, flujo casi estático: solo `T` tiene derivada temporal) con el frente fijo, y luego mueve el
+  frente. `MeltAirViscosity` pasa los campos previos a `phi` a la ley del fundido: `ff.setViscosityLaw(MeltAirViscosity(CrossWLF(...), reference=mu0), fields=('T', 'phi'))`. La
+  conductividad es `k(phi)` (`ht.setConductivityLaw(..., depends_on=('T', 'phi'))`) y `rho Cp` es el del fundido en todo el dominio, así que el aire no enfría el frente. La capa congelada
+  no necesita umbral: Cross–WLF a 50 °C da 1e9 Pa s. Resultados (rendija de 2 mm, ABS ilustrativo, 12 a 16 elementos de alto): gradiente de presión isotermo a +0.74 % de la integración exacta
+  de la ley Cross–WLF; fundido adiabático conserva `T` a 1e-5 K en el frente; energía de la disipación viscosa a −2.75 %; gradiente de presión con paredes a 50 °C frente a `HeleShawFilling`
+  (térmico, 20 celdas): +3.7 % con 12 elementos y +1.1 % con 16 a 5–8 mm; en los 2 a 5 mm junto a la compuerta +7 % (entrada del perfil parabólico y de la temperatura, que la lubricación no tiene).
+  `Test/test_mold_filling_thermal.py` (4 pruebas, ~7 min). **Hallazgo:** la pendiente de la presión en la compuerta frente a la posición media del frente salía −6 % con una ley muy adelgazante
+  aunque el gradiente local fuera exacto (+0.35 %): el frente no avanza como la longitud de fundido que ve la presión (error de la pared de M4a). Las pruebas térmicas comparan el
+  gradiente local, no la presión de la compuerta frente al frente. **Sin hacer en M5:** `rho` y `Cp` variables con la temperatura o con `phi`, presión en la ley (`D3`), compresibilidad,
+  cristalización, comparación de la forma del frente con Cadmould o con la carcasa de `Ejemplo_Llenado_Carcasa_Canal_Frio`, mallas graduadas hacia la pared (la capa térmica de 0.2 H
+  se resuelve con 12 a 16 elementos) y coste (~0.5 s por paso con 1 400 elementos: la prueba térmica tarda 7 minutos).

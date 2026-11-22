@@ -47,6 +47,33 @@ Rendija 2 × 0.5, entrada parabólica de velocidad media `U = 1`, `μ = 2`, 10 e
 | Aire con 1e-2 de la viscosidad | −6 %, peor que con 1e-3 |
 | Simetría del frente | 6e-6; la punta va por delante de los lados |
 
-## 5. Límites
+## 5. Temperatura (M5)
 
-Plano y Q1/P1 (axisimétrico y Taylor–Hood sin probar); sin temperatura (M5), línea de soldadura, 3D (M6), aire atrapado ni venteo parcial; la forma del frente no se ha comparado con una referencia de la literatura ni con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano); el error de la pared es de primer orden; el sistema se reconstruye en cada paso (≈ 0.1 s por paso con 400 elementos). Si la razón de viscosidades resulta ser el límite, el siguiente paso es el dominio activo de [PLAN_MULTIFASE](../PLAN_MULTIFASE.md).
+Con la física de calor en el modelo, `MoldFilling` resuelve en cada paso `u`, `p` y `T` a la vez (Euler implícito; el flujo no tiene inercia y sus filas son algebraicas) con el frente fijo, y después mueve el frente. Se configura así:
+
+```python
+model = Model(..., psc=[ff, ht, Phase])
+model.physics.setVelocity('u'); model.physics.setStabilization('SUPG')
+flow.setViscosityLaw(MeltAirViscosity(CrossWLF(...), reference=mu0_a_T_melt), fields=('T', 'phi'))
+flow.setViscousHeating(True)
+heat.setConductivityLaw(lambda T, phi: k_aire + (k - k_aire) * heaviside_afilado(phi), depends_on=('T', 'phi'))
+heat.addBC_TemperatureEdges(compuerta, T_fundido); heat.addBC_TemperatureEdges(paredes, T_molde)
+filling = MoldFilling(model, ls, compuerta, wall_edges=paredes, speed=1.5 * U)    # speed fija el primer paso
+```
+
+`rho Cp` es el del fundido en todo el dominio (el aire no enfría el frente, solo `k(phi)` impide que lo conduzca). La capa congelada sale sola de la ley Cross–WLF (a 50 °C, 1e9 Pa s).
+
+Validación (`Test/test_mold_filling_thermal.py`, rendija de 2 mm, ley Cross–WLF de un ABS ilustrativo, `U = 25 mm/s`):
+
+| Caso | Resultado |
+|---|---|
+| Isotermo: gradiente de presión del fundido frente a la integración exacta de la ley | +0.74 % |
+| Fundido adiabático: `T` en el fundido, también en el frente | 230 ± 1e-5 K |
+| Energía almacenada frente a la disipación viscosa integrada | −2.75 % |
+| Paredes a 50 °C y calentamiento: gradiente a 5–8 mm frente a `HeleShawFilling` térmico | +3.7 % (12 elem.), +1.1 % (16); +7 % a 2–5 mm de la entrada |
+
+La presión en la compuerta frente a la posición media del frente da −6 % con una ley muy adelgazante aunque el gradiente local sea exacto: es el error de la pared de la sección 3, así que las pruebas comparan gradientes locales.
+
+## 6. Límites
+
+Plano y Q1/P1 (axisimétrico y Taylor–Hood sin probar); sin línea de soldadura, 3D (M6), aire atrapado ni venteo parcial; la forma del frente no se ha comparado con una referencia de la literatura ni con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano); el error de la pared es de primer orden; el sistema se reconstruye en cada paso (≈ 0.1 s por paso con 400 elementos, 0.5 s con 1 400 en el caso térmico). Si la razón de viscosidades resulta ser el límite, el siguiente paso es el dominio activo de [PLAN_MULTIFASE](../PLAN_MULTIFASE.md).
