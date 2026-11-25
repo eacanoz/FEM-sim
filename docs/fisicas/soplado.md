@@ -225,7 +225,57 @@ Cuaderno con la cadena completa: `examples/Ejemplo_Extrusion_Soplado.ipynb`, con
 de pared por (s + √(s² + ε²))/2 − ε/2: una pared sin compresión, suave para Newton. Con ε del orden del 1 % de las tensiones del
 soplado, la botella del cuaderno se sopla entera; sin él, las zonas comprimidas junto al fondo se pliegan y Newton no converge.
 
-## 8. Límites
+## 8. Membrana 3D (S5, en parte)
+
+```python
+from Source.Physics.Membrane3D import Membrane3D, MoldSurface
+from Source.Pre_processing.MembraneMesh import revolve, octant_sphere, rectangle, merge
+
+X, T = revolve(R, Z, n_theta=8, order=2, theta0=0.0, theta1=np.pi / 2)     # un cuarto de tubo, triángulos de 6 nodos
+m = Membrane3D(X, T, H, law, layers=1, wrinkle=1e4)
+m.fix_where(lambda x, y, z: np.abs(y) < 1e-12, 1, 0.0)                    # planos de simetría
+m.fix_where(lambda x, y, z: np.abs(x) < 1e-12, 0, 0.0)
+mold = MoldSurface(points, triangles)                                       # normales hacia la cavidad (flip=True si no)
+m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
+```
+
+- **Cinemática:** lagrangiana total sobre triángulos en el espacio. En cada punto de Gauss, la base de la referencia da un marco ortonormal
+  del plano tangente, F = [g₁ g₂] J₀⁻¹ (3 × 2) y C = FᵀF (2 × 2). El espesor es h = H/√det C.
+- **Fundido:** la conformación de cada modo se lleva a la referencia, A = F⁻¹cF⁻ᵀ y A₃₃ = c₃₃/λ₃². Así la derivada convectiva superior es
+  una derivada temporal y vale con cortadura, no solo en ejes principales:
+  - Maxwell: dA/dt = −(A − C⁻¹)/(a_T λ), y Euler implícito es explícito: A = (Aₙ + kC⁻¹)/(1 + k);
+  - Giesekus: el término cuadrático vuelve a la referencia como (A − C⁻¹)C(A − C⁻¹), y la ecuación del paso se resuelve en forma cerrada a
+    través de C^½.
+
+  La tensión es S = Σ G (A − c₃₃C⁻¹) más el solvente. Con A congelada, S = G(I − C⁻¹/det C), la neo-Hookeana.
+- **Arrugas** (`wrinkle=ε`): la misma suavización que en axisimétrico, sobre los valores principales de la tensión de Cauchy (los de S C). Se
+  aplica como S ← a C⁻¹ + b S. En 3D hace falta: el frente de contacto se pega nodo a nodo y comprime los elementos a medio pegar.
+- **Volumen:** ½∫(x nₓ + y n_y) dA. No recibe nada de las tapas planas normales a z (pin de soplado, mordazas) ni de los planos de simetría
+  x = 0 e y = 0.
+- **Molde** (`MoldSurface`): triángulos con la normal hacia la cavidad. El punto más cercano es exacto: una cota con los k centroides más
+  próximos y después todos los triángulos cuya esfera envolvente pueda bajar de ella. Una búsqueda solo por centroides falla con triángulos
+  alargados.
+- **Mallas** (`MembraneMesh`): `revolve` (un meridiano revuelto, la vuelta entera o un sector), `octant_sphere`, `rectangle` y `merge`.
+
+### Validación de S5 (`Test/test_membrane3d.py`)
+
+| Caso | Referencia | Resultado |
+|---|---|---|
+| Octante de esfera, límite elástico, λ de 1.05 a 3 | 2μH/R₀ (λ⁻¹ − λ⁻⁷) | 4.2e-2, 1.1e-2, 2.7e-3 con triángulos de 3 nodos; 6.0e-4, 4.1e-5, 2.6e-6 con los de 6 (órdenes 2.0 y 3.9) |
+| Esfera viscoelástica, Maxwell y Giesekus | EDO de la esfera | 1.05e-2 con dt 0.01 s, la mitad que con 0.02 (igual que el axisimétrico) |
+| Tubo en deformación plana en un prisma cuadrado | adherencia exacta: h = H (R₀/ρ)(ρ/a)^(4/π) | lejos de las esquinas 9.8e-3, 2.4e-3, 7.3e-4 con 8, 16, 32 elementos |
+| Esfera en una esfera de facetas | contacto a la presión de la esfera libre; h = H/λ² | p 5e-4; espesor 2.8e-3 |
+| Esfera viscoelástica en un cilindro | el mismo caso axisimétrico | mediana 1.2e-2 (0.3 % con 4 veces más nodos); ecuador 1.6e-2 (0.4 %) |
+
+### Pendiente
+
+- **El tubo sujeto por los dos extremos no se sopla en 3D.** El frente de contacto se pega de forma irregular en θ y comprime hasta −0.55 MPa,
+  y Newton no converge, ni siquiera con `wrinkle` = 1 kPa.
+- **El polo de la esfera en el cilindro** difiere del axisimétrico un 12 % con la malla fina, sin explicación todavía.
+- **Falta todavía:** el paso del parison a la membrana 3D, el cierre del molde y el pellizco, y la salida VTK.
+- **Coste:** 561 nodos tardan 17 min.
+
+## 9. Límites
 
 - **Saltos** (*snap-through*). Una parte de la pared que pasa su máximo de presión sin un equilibrio cercano no se puede seguir de forma
   cuasi-estática. Ejemplo: un tubo sujeto por los dos extremos y soplado en un cilindro. Primero se forma un abultamiento local en el centro,
@@ -236,6 +286,5 @@ soplado, la botella del cuaderno se sopla entera; sin él, las zonas comprimidas
   temperatura fija (sin acoplar a `Mold.py`), y `TensionField` no está disponible con la ley viscoelástica.
 - Un estado de referencia plano (una lámina) no tiene rigidez transversal: hay que partir de un abombamiento pequeño (ver la prueba de la caja).
 - Sin inercia: el inflado es cuasi-estático (con la ley viscoelástica, la escala de tiempo es la del fundido).
-- Solo axisimétrico o sección plana; la membrana 3D es S5.
 - Parison: el hinchamiento anular no tiene una referencia publicada contrastada. Se aplica de golpe a la salida, sin acoplarlo al
   descuelgue ni al hueco programado (B_h es constante). El parison cuelga isotermo, salvo `T_of_age`. El pellizco del fondo es un extremo sujeto.

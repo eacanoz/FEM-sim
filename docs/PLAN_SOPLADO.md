@@ -76,8 +76,20 @@ S4 hecha el 2026-11-23: `FreeSurface.AnnularFreeSurface` y `Pre_processing/Annul
 (extrusión con el hueco programado, descuelgue viscoelástico, paso a la membrana) y `Test/test_parison.py` (8 pruebas). **Pendiente de S4:** el
 hinchamiento anular no tiene referencia publicada contrastada (solo el límite de la ranura plana y la independencia del dominio); el
 hinchamiento se aplica de golpe a la salida y no se acopla al descuelgue (en particular, cambia con el hueco programado y aquí es constante);
-el parison cuelga isotermo salvo `T_of_age`, sin columnas térmicas en el aire; el pellizco del fondo es un extremo sujeto. Siguiente: S5
-(membrana 3D).
+el parison cuelga isotermo salvo `T_of_age`, sin columnas térmicas en el aire; el pellizco del fondo es un extremo sujeto.
+
+S5, **en parte**, el 2026-11-24: `Source/Physics/Membrane3D.py` (`Membrane3D`, `MoldSurface`), `Source/Pre_processing/MembraneMesh.py` y
+`Test/test_membrane3d.py` (6 pruebas). Validado: la esfera elástica frente a la exacta (órdenes 2 y 4), la viscoelástica frente a su EDO, el
+tubo en un prisma cuadrado frente a la solución exacta de adherencia, la esfera en una esfera y la esfera en un cilindro frente al
+axisimétrico. Cambios en el solver común para el 3D: componentes por nodo (`nd`), banda de contacto en `blow` (los nodos a menos de 1e-5 del
+tamaño del molde se pegan al empezar el paso), se pega antes de guardar el estado del fundido, Newton acepta un residuo estancado por debajo
+de 100 veces la tolerancia y la búsqueda del contacto para en un intervalo despreciable. **Pendiente de S5:**
+- El tubo sujeto por los dos extremos no se sopla en 3D: el frente de contacto se pega nodo a nodo, de forma irregular en θ, y comprime los
+  elementos a medio pegar (hasta −0.55 MPa); Newton no converge ni con `wrinkle` = 1 kPa. La esfera en el cilindro sí, con `wrinkle` = 10 kPa.
+  Hace falta un tratamiento de las arrugas más robusto en 3D (o un contacto que reparta el pegado por elemento).
+- En la esfera en el cilindro, el polo difiere del axisimétrico un 12 % con la malla fina (la mediana baja a 0.3 %): sin explicar.
+- El paso del parison a la membrana 3D, el cierre del molde y el pellizco como restricción, y la salida VTK.
+- Coste: el octante con 561 nodos tarda 17 min en soplarse; falta acelerar el ensamblaje (patrón fijo) y el solver lineal.
 
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,
 que es donde los errores dejan de tener referencia. S4 puede adelantarse si interesa antes la etapa de extrusión que la de inflado: no depende de S1–S3.

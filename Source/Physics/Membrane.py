@@ -193,6 +193,7 @@ class AxisymmetricMembrane:
     inflate_into blows it into a mold. plane=True: a section of a sheet in plane strain instead of a meridian."""
 
     conservative = True                                                        # the internal forces derive from an energy
+    nd = 2                                                                     # components of a node: r, z
 
     def __init__(self, R, Z, conn, H, law, quadrature=None, plane=False, sign=None):
         self.X = np.column_stack([np.asarray(R, dtype=float), np.asarray(Z, dtype=float)])
@@ -209,8 +210,8 @@ class AxisymmetricMembrane:
         self.N, self.dN = N, dN[:, :, 0]                                       # (ng, nne)
         if not self.plane and np.any(self.N @ self.X[self.conn][..., 0].T <= 0.0):
             raise ValueError("El meridiano de referencia debe tener R > 0 en los puntos de Gauss.")
-        self.dofs = (2 * self.conn[:, :, None] + np.arange(2)).reshape(len(self.conn), -1)
-        self.fixed = np.zeros(2 * self.n, dtype=bool)
+        self.dofs = (self.nd * self.conn[:, :, None] + np.arange(self.nd)).reshape(len(self.conn), -1)
+        self.fixed = np.zeros(self.nd * self.n, dtype=bool)
         self.stuck = np.zeros(self.n, dtype=bool)                              # nodes held by the mold
         self.stuck_volume = np.full(self.n, np.nan)                            # the volume at which each one touched it
         self.x = self.X.copy()
@@ -277,24 +278,31 @@ class AxisymmetricMembrane:
         return np.asarray(x, dtype=float)[self.conn].reshape(len(self.conn), -1)
 
     def _vector(self, ve):
-        out = np.zeros(2 * self.n)
+        out = np.zeros(self.nd * self.n)
         np.add.at(out, self.dofs, np.asarray(ve))
         return out
 
     def _matrix(self, ke):
         rows = np.repeat(self.dofs, self.dofs.shape[1], axis=1)
         cols = np.tile(self.dofs, (1, self.dofs.shape[1]))
-        return sp.csr_matrix((np.asarray(ke).reshape(len(self.conn), -1).ravel(), (rows.ravel(), cols.ravel())), shape=(2 * self.n, 2 * self.n))
+        return sp.csr_matrix((np.asarray(ke).reshape(len(self.conn), -1).ravel(), (rows.ravel(), cols.ravel())), shape=(self.nd * self.n, self.nd * self.n))
+
+    def _valid(self, xf):
+
+        """Whether a trial state has positive stretches everywhere (for the line search)."""
+
+        l1, l2, _ = self.stretches(xf.reshape(-1, self.nd))
+        return bool(np.all(l1 > 0) and np.all(l2 > 0))
 
     def _internal(self, xf):
 
         """Internal nodal forces and the size of the element forces that make them (for the tolerance)."""
 
-        ge = np.asarray(self._denergy(self._elements(xf.reshape(-1, 2)), self.X[self.conn], self.H[self.conn]))
+        ge = np.asarray(self._denergy(self._elements(xf.reshape(-1, self.nd)), self.X[self.conn], self.H[self.conn]))
         return self._vector(ge), self._vector(np.abs(ge))
 
     def _internal_matrix(self, xf):
-        return self._matrix(self._d2energy(self._elements(xf.reshape(-1, 2)), self.X[self.conn], self.H[self.conn]))
+        return self._matrix(self._d2energy(self._elements(xf.reshape(-1, self.nd)), self.X[self.conn], self.H[self.conn]))
 
     # ----- quantities -----
 
@@ -363,17 +371,17 @@ class AxisymmetricMembrane:
 
     # ----- constraints and solution -----
 
-    def fix(self, nodes, components=(0, 1), value=None):
+    def fix(self, nodes, components=None, value=None):
 
-        """Hold components (0 = r, 1 = z) of nodes at `value` (default: their current position)."""
+        """Hold components (0 = r, 1 = z; in 3D 0, 1, 2 = x, y, z; default: all) of nodes at `value` (default: their current position)."""
 
         nodes = np.atleast_1d(np.asarray(nodes, dtype=int))
-        for c in np.atleast_1d(components):
-            self.fixed[2 * nodes + c] = True
+        for c in np.atleast_1d(range(self.nd) if components is None else components):
+            self.fixed[self.nd * nodes + c] = True
             if value is not None:
                 self.x[nodes, c] = value
 
-    def fix_where(self, selector, components=(0, 1), value=None):
+    def fix_where(self, selector, components=None, value=None):
 
         """fix() on the nodes where selector(R, Z) is True (reference coordinates)."""
 
@@ -407,7 +415,7 @@ class AxisymmetricMembrane:
 
         def residual(xt, pt):
             f, size = self._internal(xt)
-            xe = self._elements(xt.reshape(-1, 2))
+            xe = self._elements(xt.reshape(-1, self.nd))
             gV = self.sign * self._vector(self._dvolume(xe))
             V = self.sign * float(np.sum(self._volume(xe)))
             G = 0.0 if fixed_p else control.residual(V, pt)
@@ -419,14 +427,17 @@ class AxisymmetricMembrane:
             norm = np.linalg.norm(F1[free]) / scale_F
             return norm if fixed_p else max(norm, abs(G) / control.scale(V, pt, self.V0))
 
+        previous = np.inf
         for it in range(max_iterations):
             size, gV, V, F1, G = residual(xf, p)
             norm = measure(size, gV, V, F1, G, p)
             if verbose:
                 print(f"      Newton {it}: residuo {norm:.3e}, p = {p:.6g}", flush=True)
-            if it > 0 and norm < tol:
+            # converged; or stalled at the round-off of the residual just above tol (it no longer falls)
+            if it > 0 and (norm < tol or (norm < 100.0 * tol and norm > 0.5 * previous)):
                 break
-            xe = self._elements(xf.reshape(-1, 2))
+            previous = norm
+            xe = self._elements(xf.reshape(-1, self.nd))
             K = (self._internal_matrix(xf) - p * self.sign * self._matrix(self._d2volume(xe)))[free][:, free]
             if fixed_p:
                 dx, dp = spla.spsolve(K.tocsc(), -F1[free]), 0.0
@@ -452,10 +463,10 @@ class AxisymmetricMembrane:
                     V_t = None if fixed_p else control.V
 
                     def merit(xt):
-                        Vx = self.volume(xt.reshape(-1, 2))
+                        Vx = self.volume(xt.reshape(-1, self.nd))
                         if fixed_p:
-                            return self.energy(xt.reshape(-1, 2)) - p * Vx
-                        return self.energy(xt.reshape(-1, 2)) - p_new * (Vx - V_t) + 0.5 * c * (Vx - V_t) ** 2
+                            return self.energy(xt.reshape(-1, self.nd)) - p * Vx
+                        return self.energy(xt.reshape(-1, self.nd)) - p_new * (Vx - V_t) + 0.5 * c * (Vx - V_t) ** 2
 
                     phi0 = merit(xf)
             step = 1.0
@@ -463,8 +474,7 @@ class AxisymmetricMembrane:
                 trial = xf.copy()
                 trial[free] += step * dx
                 p_trial = p + step * dp
-                l1, l2, _ = self.stretches(trial.reshape(-1, 2))
-                if np.all(l1 > 0) and np.all(l2 > 0):
+                if self._valid(trial):
                     # the residual is also accepted when it falls: near the solution the change of the merit is below its round-off
                     s_t, gV_t, V_t2, F1_t, G_t = residual(trial, p_trial)
                     norm_t = measure(s_t, gV_t, V_t2, F1_t, G_t, p_trial)
@@ -482,7 +492,7 @@ class AxisymmetricMembrane:
             xf, p = trial, p_trial
         else:
             raise RuntimeError(f"La membrana no convergió en {max_iterations} iteraciones (residuo {norm:.2e}).")
-        self.x = xf.reshape(-1, 2)
+        self.x = xf.reshape(-1, self.nd)
         self.p = float(p)
         self.iterations.append(it)
 
@@ -500,7 +510,7 @@ class AxisymmetricMembrane:
     # ----- contact with the mold -----
 
     def _candidates(self):
-        held = self.fixed.reshape(-1, 2).all(axis=1)
+        held = self.fixed.reshape(-1, self.nd).all(axis=1)
         return ~held & ~self.stuck
 
     def penetration(self, mold):
@@ -592,11 +602,14 @@ def _regula_falsi(evaluate, a, ga, b, gb, tol, max_search):
     Returns s with |g(s)| <= tol (the membrane is left solved there)."""
 
     side = 0
+    width = b - a
     for _ in range(max_search):
         s = b - gb * (b - a) / (gb - ga)
         s = min(max(s, a + 1e-6 * (b - a)), b - 1e-6 * (b - a))
         gs = evaluate(s)
-        if abs(gs) <= tol or (b - a) < 1e-14 * max(abs(b), 1e-300):
+        # located: to tol, or the bracket is a negligible part of the first one (a kink of the largest penetration, where it jumps from one
+        # node or one facet of the mold to another; the small penetration left is projected away by the sticking)
+        if abs(gs) <= tol or (b - a) < 1e-9 * width:
             return s
         if gs > 0:
             b, gb = s, gs
@@ -872,7 +885,7 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
         self._vstep = jax.jit(jax.vmap(step, in_axes=(0, 0, 0, 0, 0, None)))
 
     def _args(self, xf):
-        return (self._elements(xf.reshape(-1, 2)), self.X[self.conn], self.H[self.conn], self.c, self.lam_n, self.aT, self.dt)
+        return (self._elements(xf.reshape(-1, self.nd)), self.X[self.conn], self.H[self.conn], self.c, self.lam_n, self.aT, self.dt)
 
     def _internal(self, xf):
         fe = np.asarray(self._vforce(*self._args(xf)))
@@ -890,6 +903,13 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
     def _state(self):
         return self.x.copy(), self.p
 
+    def _sync(self):
+
+        """The stretches of the start of the step from the current positions (after a small projection onto the mold), the melt unchanged."""
+
+        l1, l2, _ = self.stretches()
+        self.lam_n = np.stack([l1, l2], axis=-1)
+
     def _accept(self):
         xe = self._elements(self.x)
         lam, c, s = self._vstep(xe, self.X[self.conn], self.c, self.lam_n, self.aT, self.dt)
@@ -901,11 +921,13 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
         self._newton(control_of(t, dt), newton_tol, max_iterations)
 
     def blow(self, t_end, dt, pressure=None, volume=None, gas=None, mold=None, thermal=None, tol=None, max_iterations=40, max_search=60,
-             min_fraction=1.0 / 256.0, newton_tol=1e-8, on_step=None):
+             min_fraction=1.0 / 256.0, newton_tol=1e-8, contact_band=1e-5, on_step=None):
 
         """March from self.t to t_end in steps of at most dt [s], driven by exactly one of: pressure(t) [Pa, gauge], volume(t) [m3] or a
         GasSupply. With a mold, the nodes that reach it stick there, the time of each contact located by regula falsi on the step (from the
-        state at the start of the step). With a WallThermal (whose `cells` equal the layers, or one layer), the heat is marched after each step
+        state at the start of the step). A free node closer to the wall than contact_band times the size of the mold at the start of a step
+        is stuck there (a node that creeps towards the wall would otherwise call for steps so short that the viscous matrix, eta / dt, stalls
+        Newton at round-off); the reference state of the melt follows that small projection (_sync). With a WallThermal (whose `cells` equal the layers, or one layer), the heat is marched after each step
         with the thickness and contacts of its end, and the shift factors of the next step come from its temperatures (sequential coupling).
         once no node is free it goes on cooling (and relaxing the stresses in place) up to t_end, which gives the time to eject.
         A step whose Newton solve fails is halved down to min_fraction of dt. newton_tol: the relative residual of each step (far below the
@@ -934,6 +956,11 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
         times, volumes, pressures, counts = [], [], [], []
         step = dt
         while self.t < t_end * (1.0 - 1e-12) and (np.any(~self.fixed) or thermal is not None):
+            if mold is not None and np.any(self._candidates()):
+                near = self._stick(mold, max(tol, contact_band * mold.size), self.volume())
+                if len(near):
+                    self.stuck_time[near] = self.t
+                    self._sync()
             tau = min(step, t_end - self.t)
             if not np.any(~self.fixed):                                        # all of the wall on the mold: it cools (and relaxes) in place
                 self.dt = tau
@@ -971,11 +998,11 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
                     tau = _regula_falsi(evaluate, 0.0, g_lo, tau, g_hi, tol, max_search)
             if gas is not None:
                 self.gas_N = GasControl(gas, self.gas_N, tau, self.t + tau).moles(self.p)
-            self._accept()
             self.t += tau
-            if mold is not None:
-                new = self._stick(mold, tol, self.volume())
+            if mold is not None:                                               # before the update: the stored state is that of the
+                new = self._stick(mold, tol, self.volume())                    # projected nodes, so the next step sees no jump
                 self.stuck_time[new] = self.t
+            self._accept()
             if thermal is not None:
                 thermal.step(tau)
                 self.aT = self.law.a_T(thermal.at_gauss(self.layers))
