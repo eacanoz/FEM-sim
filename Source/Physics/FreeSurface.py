@@ -129,3 +129,107 @@ class FreeSurface:
                 self.model.solve()                               # the flow on the final surface
                 return True
         return False
+
+
+class AnnularFreeSurface:
+
+    """The two free surfaces of an annular extrudate (a parison), axisymmetric with the flow along z (x = r, y = z), by the same streamline
+    method: each surface r_in(z), r_out(z) leaves its lip (z = lip, r = Ri and r = Ro) along the streamline dr/dz = u_r / u_z, and every node
+    downstream of the lips keeps its fraction of the gap, r = r_in + f (r_out - r_in) (a valid mesh for moderate swell). Swells: of the
+    thickness (r_out - r_in at the end over Ro - Ri), of the outer and inner diameters and of the mean radius. Mesh:
+    Source/Pre_processing/AnnularDie.py."""
+
+    def __init__(self, model, inner_edges, outer_edges, lip, relaxation=1.0):
+        self.model = model
+        self.s0 = float(lip)
+        self.relaxation = float(relaxation)
+        xy = self._xy()
+        self.inner = self._sorted(inner_edges, xy)
+        self.outer = self._sorted(outer_edges, xy)
+        self.Ri, self.Ro = float(xy[self.inner[0], 0]), float(xy[self.outer[0], 0])
+        for nodes, R in ((self.inner, self.Ri), (self.outer, self.Ro)):
+            if np.ptp(xy[nodes, 0]) > 1e-12 * max(1.0, abs(R)):
+                raise ValueError("Las superficies libres deben empezar rectas (r constante).")
+            if abs(xy[nodes[0], 1] - self.s0) > 1e-12 * max(1.0, abs(self.s0)):
+                raise ValueError("Las superficies libres deben empezar en el borde del dado (z = lip).")
+        self.history = []
+
+    def _xy(self):
+        return np.array(self.model.mesh.coords[:, :2])
+
+    @staticmethod
+    def _sorted(edges, xy):
+        nodes = np.unique(np.ravel(np.asarray(edges, dtype=int)))
+        return nodes[np.argsort(xy[nodes, 1])]
+
+    def radii(self):
+
+        """z and r of the inner and of the outer surface nodes, ordered along the flow: (z_in, r_in, z_out, r_out)."""
+
+        xy = self._xy()
+        return xy[self.inner, 1], xy[self.inner, 0], xy[self.outer, 1], xy[self.outer, 0]
+
+    def swell(self):
+
+        """(thickness, outer diameter, inner diameter, mean radius) at the end over their values in the die."""
+
+        _, ri, _, ro = self.radii()
+        return ((ro[-1] - ri[-1]) / (self.Ro - self.Ri), ro[-1] / self.Ro, ri[-1] / self.Ri,
+                (ro[-1] + ri[-1]) / (self.Ro + self.Ri))
+
+    def _streamline(self, nodes, R):
+        xy = self._xy()
+        z = xy[nodes, 1]
+        u = np.asarray(self.model.sol['u'])[nodes]
+        speed = np.where(np.abs(u[:, 1]) > 0, u[:, 1], 1.0)
+        slope = np.where(np.abs(u[:, 1]) > 0, u[:, 0] / speed, 0.0)
+        slope[0] = slope[1]                                       # the lip is a no-slip node
+        new = R + np.concatenate([[0.0], np.cumsum(0.5 * (slope[1:] + slope[:-1]) * np.diff(z))])
+        r = xy[nodes, 0]
+        tangent = np.gradient(r, z)[1:]
+        flux = np.abs(u[1:, 0] - tangent * u[1:, 1]) / np.linalg.norm(u[1:], axis=1) / np.sqrt(1 + tangent ** 2)
+        return new, float(flux.max())
+
+    def move(self, new_in, new_out):
+
+        """Moves the surfaces to r_in = new_in, r_out = new_out and every node downstream of the lips to its fraction of the gap."""
+
+        z_in, r_in, z_out, r_out = self.radii()
+        xy = self._xy()
+        down = xy[:, 1] > self.s0
+        z = xy[down, 1]
+        a0, b0 = np.interp(z, z_in, r_in), np.interp(z, z_out, r_out)
+        a1, b1 = np.interp(z, z_in, new_in), np.interp(z, z_out, new_out)
+        f = (xy[down, 0] - a0) / (b0 - a0)
+        xy[down, 0] = a1 + f * (b1 - a1)
+        xy[self.inner, 0] = new_in
+        xy[self.outer, 0] = new_out
+        self.model.moveNodes(xy)
+
+    def solve(self, max_iterations=50, tol=1e-6, progress=True):
+
+        """Iterates until the largest change of the radii is below tol times the gap. Returns True if it converged; self.history keeps, per
+        iteration, (change / gap, thickness swell, largest |u . n| / |u| on the two surfaces, seconds)."""
+
+        start = time.perf_counter()
+        gap = self.Ro - self.Ri
+        for k in range(1, max_iterations + 1):
+            t = time.perf_counter()
+            self.model.solve()
+            if getattr(self.model, 'nonlinear_converged', True) is False:
+                sim_logger.warning(f"Superficie libre anular: el flujo no converge en la iteracion {k}.")
+                return False
+            new_in, f_in = self._streamline(self.inner, self.Ri)
+            new_out, f_out = self._streamline(self.outer, self.Ro)
+            _, r_in, _, r_out = self.radii()
+            change = max(np.max(np.abs(new_in - r_in)), np.max(np.abs(new_out - r_out))) / gap
+            w = self.relaxation
+            self.move(r_in + w * (new_in - r_in), r_out + w * (new_out - r_out))
+            self.history.append((change, self.swell()[0], max(f_in, f_out), time.perf_counter() - t))
+            if progress:
+                print(f"   superficie anular {k:3d}: cambio {change:.2e} del hueco, hinchamiento del espesor {self.swell()[0]:.5f}, "
+                      f"|u.n|/|u| max {max(f_in, f_out):.1e}, {self.history[-1][3]:.1f} s (total {time.perf_counter() - start:.0f} s)", flush=True)
+            if change < tol:
+                self.model.solve()
+                return True
+        return False

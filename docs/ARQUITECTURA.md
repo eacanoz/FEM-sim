@@ -139,6 +139,33 @@ Toda física debe implementar `build_system`; la antigua ruta por elemento (JAX 
   °C, convertido a Kelvin dentro de la ley); `dH` [J/mol] (negativo = exotérmica) libera `-dH * rate` [W/m³] en ese
   campo. Una sola ley puntual tiene como entradas las especies y la temperatura y como salidas la producción de cada
   especie y el calor, de modo que los bloques cruzados del jacobiano salen por autodiff.
+- `Membrane.py` (`AxisymmetricMembrane`, `ViscoelasticMembrane`, etapas S1 a S3 de [PLAN_SOPLADO.md](PLAN_SOPLADO.md)): membrana axisimétrica
+  para el inflado del parison en el molde. No es una física de `psc` ni usa `System`: es un objeto propio sobre el meridiano de referencia (`meridian`,
+  `arc_meridian`, `line_meridian`; line2 o line3 de `Elements.py`), lagrangiano total, con las posiciones `(r, z)` de los nodos como
+  incógnitas y el espesor `h = H λ₃` por incompresibilidad. Leyes `NeoHookean`, `MooneyRivlin` (o cualquier objeto con `W(l1, l2)` en
+  `jax.numpy`). Energía y volumen por elemento con gradiente y hessiana por JAX (`vmap`); el volumen encerrado es una ecuación y la
+  presión su multiplicador (`solve_volume`, `inflate`), Newton sobre el sistema orlado con búsqueda de línea sobre el lagrangiano
+  aumentado (la energía a volumen dado; acepta también el paso que baja el residuo). `fix`/`fix_where` por componente (0 = r, 1 = z).
+  `plane=True`: sección de una lámina en deformación plana (λ₂ = 1, volumen = área por unidad de profundidad). Molde: `MoldProfile`
+  (polilínea con la cavidad a la izquierda, distancia con signo por la normal del segmento o la media de los dos en un vértice);
+  `inflate_into` sube el volumen por pasos, localiza cada contacto por *regula falsi* (Illinois) sobre la penetración máxima y pega los
+  nodos (adherencia: proyectados y fijos). `TensionField(ley)`: energía relajada de Pipkin (arrugas), más una fracción residual de la
+  original. Sin salto (*snap-through*): si no hay equilibrio cercano, `inflate_into` se detiene con un error. `_newton` es común: fuerzas
+  internas (`_internal`, `_internal_matrix`) y un control (`VolumeControl`, `PressureControl` o `GasControl`, la ecuación que acompaña a la
+  presión). `ViscoelasticMembrane` (S3): `ViscoelasticLaw` (modos Maxwell/Giesekus y solvente en los ejes principales de la membrana, con
+  `shift` de Rheology y `T_noflow`), conformación por capa y punto de Gauss, fuerzas por trabajo virtual con la tangente por JAX a través de la
+  actualización; `blow` avanza en el tiempo (Euler implícito) con presión, volumen o `GasSupply`, localiza en el tiempo cada contacto y, con
+  `WallThermal` (columnas lagrangianas por nodo: aire de soplado, aire exterior o molde con conductancia de contacto), acopla el calor de forma
+  secuencial y sigue enfriando cuando toda la pared está en el molde.
+- `Parison.py` (`Parison`, etapa S4): el parison colgando del dado, lagrangiano a lo largo de su eje, una rebanada por paso con la sección
+  tras el hinchamiento (`swell=(B_r, B_h)`) y el hueco programado `gap(t)`; cada rebanada soporta el peso de las anteriores y se estira en
+  extensión uniaxial con la `ViscoelasticLaw` de la membrana (Newton vectorizado con JAX; vectores rellenados a potencias de 2 para no
+  recompilar). `to_membrane` construye la `ViscoelasticMembrane` sobre el parison colgado (longitudes iguales a lo largo de la pared, altura por
+  la longitud de arco y el cambio de radio, conformación de cada rebanada en sus puntos de Gauss; `bottom=` pellizca a la altura del molde y
+  deja fuera la rebaba; `parison_time` guarda cuándo salió el material de cada nodo, para corregir la programación). `height()`: lo que
+  cuelga en vertical; `length()`: a lo largo de la pared. El hinchamiento en el dado anular es
+  `FreeSurface.AnnularFreeSurface` (dos superficies libres, cada nodo conserva su fracción del hueco) sobre la malla de
+  `Pre_processing/AnnularDie.py` (`annular_die_mesh`, `annular_poiseuille`).
 
 ### `Source/Simulation/Solvers.py`
 - `linearSolver`: ensamblado + `DirectSolver` o `IterativeSolver`.
