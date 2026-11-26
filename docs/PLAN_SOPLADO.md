@@ -83,13 +83,27 @@ S5, **en parte**, el 2026-11-24: `Source/Physics/Membrane3D.py` (`Membrane3D`, `
 tubo en un prisma cuadrado frente a la solución exacta de adherencia, la esfera en una esfera y la esfera en un cilindro frente al
 axisimétrico. Cambios en el solver común para el 3D: componentes por nodo (`nd`), banda de contacto en `blow` (los nodos a menos de 1e-5 del
 tamaño del molde se pegan al empezar el paso), se pega antes de guardar el estado del fundido, Newton acepta un residuo estancado por debajo
-de 100 veces la tolerancia y la búsqueda del contacto para en un intervalo despreciable. **Pendiente de S5:**
-- El tubo sujeto por los dos extremos no se sopla en 3D: el frente de contacto se pega nodo a nodo, de forma irregular en θ, y comprime los
-  elementos a medio pegar (hasta −0.55 MPa); Newton no converge ni con `wrinkle` = 1 kPa. La esfera en el cilindro sí, con `wrinkle` = 10 kPa.
-  Hace falta un tratamiento de las arrugas más robusto en 3D (o un contacto que reparta el pegado por elemento).
-- En la esfera en el cilindro, el polo difiere del axisimétrico un 12 % con la malla fina (la mediana baja a 0.3 %): sin explicar.
-- El paso del parison a la membrana 3D, el cierre del molde y el pellizco como restricción, y la salida VTK.
-- Coste: el octante con 561 nodos tarda 17 min en soplarse; falta acelerar el ensamblaje (patrón fijo) y el solver lineal.
+de 1000 veces la tolerancia (`stall_factor`) y la búsqueda del contacto para en un intervalo despreciable.
+
+Segunda vuelta de S5, el 2026-11-25 (`Test/test_membrane3d.py`, 8 pruebas en 70 s):
+- **Coste, 5 veces menos** (la esfera en el cilindro, de 109 a unos 20 s; el octante de 561 nodos, de 17 min a 2): casi todo el tiempo era la
+  distancia al molde. `MoldSurface` parte los triángulos más largos que el 10 % de su tamaño (`max_edge`), busca vectorizada con una vía rápida
+  exacta (los k centroides más cercanos bastan si el k-ésimo está más lejos que la cota más el radio máximo) y solo calcula la distancia exacta
+  cerca de la pared (`exact_within`). Además, la matriz se ensambla una vez sobre los grados libres (tangente interna y hessiana del volumen
+  juntas) y las tensiones de los triángulos de 6 nodos usan 3 puntos (el volumen, 7).
+- **El polo, explicado:** la tapa del molde de la prueba tenía un agujero de 0.1 mm en el eje, y la distancia del polo saltaba al cruzarla.
+  Con la tapa cerrada, el polo converge al axisimétrico (1.5 % y 0.3 % con 153 y 561 nodos; el ecuador, 0.13 % con 561).
+- **El paso del parison a 3D** (`Parison.to_membrane3d`, `Membrane3D.set_conformation`) y la salida VTK (`Membrane3D.write_vtu`).
+
+**Pendiente de S5:**
+- **El tubo sujeto por los dos extremos no se sopla en 3D.** El diagnóstico: los anillos se pegan enteros, pero el elemento que cruza el
+  frente de contacto tiene un nodo pegado y otro libre que se acerca a la pared, y el tramo de meridiano entre ellos se acorta, una compresión
+  de hasta −0.5 MPa. En axisimétrico pasa igual, pero una línea no tiene modo de arrugarse; en 3D la pared se ondula en θ y Newton no converge.
+  Fallan también los triángulos de 3 nodos y `wrinkle` de 1 y 10 kPa. Hace falta un modelo de arrugas que quite la rigidez a compresión de
+  verdad (campo de tensiones sobre los estiramientos, como `TensionField` en S2, en vez de suavizar la tensión), o dejar que el nodo del frente
+  ruede por la pared antes de pegarse.
+- **El cierre del molde y el pellizco:** comprimen la pared mucho más, así que esperan al punto anterior.
+- **El parison soplado en 3D:** está sujeto por los dos extremos, como el tubo, así que también espera.
 
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,
 que es donde los errores dejan de tener referencia. S4 puede adelantarse si interesa antes la etapa de extrusión que la de inflado: no depende de S1–S3.

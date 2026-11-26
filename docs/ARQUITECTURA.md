@@ -160,7 +160,10 @@ Toda física debe implementar `build_system`; la antigua ruta por elemento (JAX 
 - `Membrane3D.py` (`Membrane3D`, `MoldSurface`, etapa S5): la membrana viscoelástica sobre triángulos de 3 o 6 nodos en el espacio, hija de
   `ViscoelasticMembrane`, de la que hereda Newton, los mandos (volumen, presión, gas), `blow` con el contacto en el tiempo y `WallThermal`. El
   solver común trabaja con `nd` componentes por nodo (2 en r–z, 3 en 3D). La ley se lleva a la referencia (A = F⁻¹cF⁻ᵀ, válida con
-  cortadura), el volumen es ½∫(x nₓ + y n_y) dA y el molde es una malla de triángulos con búsqueda exacta del más cercano.
+  cortadura), el volumen es ½∫(x nₓ + y n_y) dA y el molde es una malla de triángulos con búsqueda exacta del más cercano (parte los
+  triángulos largos, vía rápida vectorizada, exacta cerca de la pared). `set_conformation` da al fundido la memoria del parison
+  (`Parison.to_membrane3d`) y `write_vtu` escribe la superficie. El solver ensambla la matriz una vez sobre los grados libres
+  (`_matrix_free` con `_internal_elements`).
   `Pre_processing/MembraneMesh.py`: superficies de revolución, octante de esfera, rectángulos.
 - `Parison.py` (`Parison`, etapa S4): el parison colgando del dado, lagrangiano a lo largo de su eje, una rebanada por paso con la sección
   tras el hinchamiento (`swell=(B_r, B_h)`) y el hueco programado `gap(t)`; cada rebanada soporta el peso de las anteriores y se estira en

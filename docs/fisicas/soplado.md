@@ -265,15 +265,25 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
 | Esfera viscoelástica, Maxwell y Giesekus | EDO de la esfera | 1.05e-2 con dt 0.01 s, la mitad que con 0.02 (igual que el axisimétrico) |
 | Tubo en deformación plana en un prisma cuadrado | adherencia exacta: h = H (R₀/ρ)(ρ/a)^(4/π) | lejos de las esquinas 9.8e-3, 2.4e-3, 7.3e-4 con 8, 16, 32 elementos |
 | Esfera en una esfera de facetas | contacto a la presión de la esfera libre; h = H/λ² | p 5e-4; espesor 2.8e-3 |
-| Esfera viscoelástica en un cilindro | el mismo caso axisimétrico | mediana 1.2e-2 (0.3 % con 4 veces más nodos); ecuador 1.6e-2 (0.4 %) |
+| Esfera viscoelástica en un cilindro | el mismo caso axisimétrico | mediana 1.2e-2; ecuador 1.6e-2 y polo 1.5e-2 (0.13 % y 0.3 % con 4 veces más nodos) |
+| Parison a 3D | el paso axisimétrico | material 1.6e-6; conformación 4e-7 |
+
+- **Parison a 3D** (`Parison.to_membrane3d(n, n_theta, order, theta0, theta1)`): el mismo paso que `to_membrane`, revuelto. Cada punto de
+  Gauss recibe la conformación de su rebanada (axial a lo largo del meridiano, aro, espesor), con `Membrane3D.set_conformation`.
+- **VTK:** `Membrane3D.write_vtu(ruta, campo=...)` escribe la superficie actual con el espesor, el contacto y la temperatura.
+- **Coste:** casi todo era la distancia al molde. `MoldSurface` parte los triángulos largos (`max_edge`), busca vectorizada con una vía rápida
+  exacta y solo calcula la distancia exacta cerca de la pared (`exact_within`). El octante de 561 nodos tarda unos 2 min.
+- **Ojo con los moldes:** una superficie con un agujero donde la membrana llega (una tapa revuelta que no toca el eje) hace saltar la distancia
+  al cruzarla, y el contacto se localiza mal. Los moldes deben ser cerrados donde la pared vaya a tocarlos.
 
 ### Pendiente
 
-- **El tubo sujeto por los dos extremos no se sopla en 3D.** El frente de contacto se pega de forma irregular en θ y comprime hasta −0.55 MPa,
-  y Newton no converge, ni siquiera con `wrinkle` = 1 kPa.
-- **El polo de la esfera en el cilindro** difiere del axisimétrico un 12 % con la malla fina, sin explicación todavía.
-- **Falta todavía:** el paso del parison a la membrana 3D, el cierre del molde y el pellizco, y la salida VTK.
-- **Coste:** 561 nodos tardan 17 min.
+- **El tubo sujeto por los dos extremos no se sopla en 3D.** Los anillos se pegan enteros, pero el elemento que cruza el frente de contacto
+  tiene un nodo pegado y otro libre que se acerca a la pared, y el tramo entre ellos se acorta: una compresión de hasta −0.5 MPa. En
+  axisimétrico pasa lo mismo, pero una línea no puede arrugarse; en 3D la pared se ondula en θ y Newton no converge. No lo arreglan ni los
+  triángulos de 3 nodos ni `wrinkle` de 1 o 10 kPa. Hace falta un campo de tensiones sobre los estiramientos (como `TensionField` en S2), o
+  dejar que el nodo del frente ruede por la pared antes de pegarse.
+- **El cierre del molde, el pellizco y el parison soplado en 3D** esperan a ese punto.
 
 ## 9. Límites
 

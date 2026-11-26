@@ -170,8 +170,9 @@ def test_sphere_into_concentric_sphere_3d():
 def test_sphere_into_cylinder_3d_equals_axisymmetric():
 
     """The viscoelastic sphere (one mode and a solvent) blown by 20 kPa reached in 50 ms into a cylinder of radius 2 R0 and height 5 R0, as an
-    octant in 3D (wrinkle = 10 kPa: at the contact fronts the wall is compressed where it sticks node by node) and in axisymmetry: the thickness
-    of the 3D wall against the axisymmetric one at the same polar angle (median and at the equator)."""
+    octant in 3D (wrinkle = 10 kPa: the element that straddles a contact front is compressed along the wall as its free corner approaches the
+    mold, and in 3D the wall can wrinkle around) and in axisymmetry: the thickness of the 3D wall against the axisymmetric one at the same polar
+    angle (median, equator, pole)."""
 
     Rc, Hc = 2.0 * R0, 2.5 * R0
     law = ViscoelasticLaw(1e5, 1.0, 1e4)
@@ -182,16 +183,61 @@ def test_sphere_into_cylinder_3d_equals_axisymmetric():
     a.fix((len(R) - 1) // 2, 1)
     a.blow(0.6, 2e-3, pressure=pressure, mold=MoldProfile([(0.0, -Hc), (Rc, -Hc), (Rc, Hc), (0.0, Hc)]))
     side = revolve(np.array([Rc, Rc]), np.array([0.0, Hc]), 48, 1, 0.0, np.pi / 2)
-    lid = revolve(np.linspace(Rc, 1e-4, 25), np.full(25, Hc), 48, 1, 0.0, np.pi / 2)
-    m = octant(8, 2, law, wrinkle=1e4)
+    lid = rectangle((0.0, 0.0, Hc), (0.0, 1.05 * Rc, 0.0), (1.05 * Rc, 0.0, 0.0), 8, 8)       # closed over the axis (a lid with a hole at
+    m = octant(8, 2, law, wrinkle=1e4)                                                             # the pole spoils its contact)
     m.blow(0.6, 2e-3, pressure=pressure, mold=MoldSurface(*merge(side, lid)))
     h3, ha = m.thickness(), a.thickness()
     ang3 = np.arccos(np.clip(m.X[:, 2] / R0, -1, 1))
     anga = np.arccos(np.clip(-a.X[:, 1] / R0, -1, 1))
     diff = np.abs(h3 / np.interp(np.pi - ang3, anga, ha) - 1)
     eq = abs(h3[np.abs(m.X[:, 2]) < 1e-12].mean() / ha[(a.n - 1) // 2] - 1)
-    note(f"pegados {int(m.stuck.sum())} de {m.n} en 3D; espesor frente al axisimétrico: mediana {np.median(diff):.1e}, ecuador {eq:.1e}")
-    assert m.stuck.sum() > 0.95 * m.n and np.median(diff) < 2e-2 and eq < 2.5e-2
+    pole = abs(h3[np.argmax(m.X[:, 2])] / ha[-1] - 1)
+    note(f"pegados {int(m.stuck.sum())} de {m.n} en 3D; espesor frente al axisimétrico: mediana {np.median(diff):.1e}, ecuador {eq:.1e}, "
+         f"polo {pole:.1e} (con 4 veces más nodos: 1.3e-3 y 3.3e-3)")
+    assert m.stuck.sum() > 0.95 * m.n and np.median(diff) < 2e-2 and eq < 2.5e-2 and pole < 2.5e-2
+
+
+def test_parison_hand_over_3d():
+
+    """The programmed parison of Test/test_parison.py handed over to a quarter of a 3D membrane: the wall material is that of the axisymmetric
+    hand-over (to the 4 of the quarter), the thickness of every node that of its meridian node, and the conformation of every Gauss point gives
+    back the axial, hoop and thickness components of its slice along the meridian and around (A t.t, A h.h, A33), to 1e-6 (the normal of a
+    curved 6-node triangle is not exactly normal to the hoop direction)."""
+
+    from test_parison import programmed
+    p = programmed()
+    flat = p.to_membrane(10, 2)
+    m = p.to_membrane3d(10, 6, 2, 0.0, np.pi / 2)
+    err_v = abs(4 * m.polymer_volume() / flat.polymer_volume() - 1)
+    err_h = np.max(np.abs(m.H.reshape(len(flat.H), -1) / flat.H[:, None] - 1))
+    A = m.A[..., 0, 0, :]                                                     # one layer, the first mode
+    pg = np.einsum('gk,ekd->egd', m.N, m.X[m.conn])
+    hoop = np.stack([-pg[..., 1], pg[..., 0], 0 * pg[..., 0]], -1)
+    hoop /= np.linalg.norm(hoop, axis=-1)[..., None]
+    axial = np.cross(hoop, m.n_ref)
+    def along(d):
+        q = np.einsum('egd,egda->ega', d, m.frame)
+        return A[..., 0] * q[..., 0] ** 2 + A[..., 1] * q[..., 1] ** 2 + 2 * A[..., 2] * q[..., 0] * q[..., 1]
+    s_nodes = np.repeat(np.linspace(0.0, p.length(), 21), m.n // 21)
+    sg = np.einsum('gk,ek->eg', m.N, s_nodes[m.conn])
+    k = np.clip(np.searchsorted(np.cumsum(p.vol / p.A0 * p.lam), sg), 0, len(p.vol) - 1)
+    c = p.c[k][..., 0, :]
+    err_c = max(np.max(np.abs(along(axial) - c[..., 0])), np.max(np.abs(along(hoop) - c[..., 1])), np.max(np.abs(m.A33[..., 0, 0] - c[..., 2])))
+    note(f"material {err_v:.1e}, espesor {err_h:.1e}, conformación {err_c:.1e} (axial hasta {c[..., 0].max():.4f})")
+    assert err_v < 1e-4 and err_h < 1e-12 and err_c < 1e-6
+
+
+def test_vtk_output():
+
+    """The surface written to VTK (6-node triangles: VTK type 22) with the thickness and the contact fields."""
+
+    import tempfile
+    m = octant(2, 2, elastic())
+    path = os.path.join(tempfile.mkdtemp(), 'membrana.vtu')
+    m.write_vtu(path, prueba=np.arange(m.n))
+    text = open(path, encoding='utf-8').read()
+    note(f"{os.path.getsize(path)} bytes")
+    assert f'NumberOfPoints="{m.n}"' in text and 'Name="espesor"' in text and 'Name="prueba"' in text and 'Name="types"' in text
 
 
 if __name__ == "__main__":

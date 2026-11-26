@@ -198,3 +198,35 @@ class Parison:
         mb.c = np.broadcast_to(c[:, :, None], mb.c.shape).copy()
         mb.parison_time = np.interp(s_nodes, np.cumsum(dl) - 0.5 * dl, self.born)   # when the material of every node left the die
         return mb
+
+    def to_membrane3d(self, n, n_theta, order=2, theta0=0.0, theta1=2.0 * np.pi, law=None, layers=1, bottom=None, **kwargs):
+
+        """The same hand-over as to_membrane, revolved into a Membrane3D: the meridian (n elements along the wall) turned from theta0 to theta1
+        in n_theta elements (Source/Pre_processing/MembraneMesh.py revolve; a sector needs its symmetry planes held). The thickness of every
+        node and the conformation of every Gauss point come from the slices (axial along the meridian, hoop around, thickness), so the melt
+        remembers the sag; mb.parison_time as in to_membrane. Hold the pinch and the blow pin with fix_where."""
+
+        from Source.Physics.Membrane3D import Membrane3D
+        from Source.Pre_processing.MembraneMesh import revolve
+
+        flat = self.to_membrane(n, order, law=law, layers=layers, bottom=bottom)
+        R, Z, H = flat.X[:, 0], flat.X[:, 1], flat.H
+        X, T = revolve(R, Z, n_theta, order, theta0, theta1)
+        m = X.shape[0] // len(R)
+        mb = Membrane3D(X, T, np.repeat(H, m), self.law if law is None else law, layers=layers, **kwargs)
+        mb.parison_time = np.repeat(flat.parison_time, m)
+        # conformation at the Gauss points from the slice at the arc length of each one
+        dl = self.vol / self.A0 * self.lam
+        s_k, z_k, _ = self._profile()
+        s0 = 0.0 if bottom is None else float(np.interp(bottom, z_k, s_k))
+        s_nodes = np.repeat(np.linspace(s0, s_k[-1], order * n + 1), m)
+        sg = np.einsum('gk,ek->eg', mb.N, s_nodes[mb.conn])
+        k = np.clip(np.searchsorted(np.cumsum(dl), sg), 0, len(dl) - 1)
+        c = self.c[k][:, :, None]                                             # (nel, ng, 1, modes, 3): axial, hoop, thickness
+        pg = np.einsum('gk,ekd->egd', mb.N, X[mb.conn])
+        hoop = np.stack([-pg[..., 1], pg[..., 0], np.zeros_like(pg[..., 0])], axis=-1)
+        hoop /= np.linalg.norm(hoop, axis=-1)[..., None]
+        axial = np.cross(hoop, mb.n_ref)                                      # tangent, orthogonal to the hoop direction
+        axial /= np.linalg.norm(axial, axis=-1)[..., None]
+        mb.set_conformation(c, axial)
+        return mb

@@ -194,6 +194,7 @@ class AxisymmetricMembrane:
 
     conservative = True                                                        # the internal forces derive from an energy
     nd = 2                                                                     # components of a node: r, z
+    stall_factor = 1e3                                                         # a residual that stalls below stall_factor * tol is converged
 
     def __init__(self, R, Z, conn, H, law, quadrature=None, plane=False, sign=None):
         self.X = np.column_stack([np.asarray(R, dtype=float), np.asarray(Z, dtype=float)])
@@ -282,10 +283,26 @@ class AxisymmetricMembrane:
         np.add.at(out, self.dofs, np.asarray(ve))
         return out
 
+    def _pattern(self):
+        if not hasattr(self, '_rows'):
+            k = self.dofs.shape[1]
+            self._rows = np.repeat(self.dofs, k, axis=1).ravel()
+            self._cols = np.tile(self.dofs, (1, k)).ravel()
+        return self._rows, self._cols
+
     def _matrix(self, ke):
-        rows = np.repeat(self.dofs, self.dofs.shape[1], axis=1)
-        cols = np.tile(self.dofs, (1, self.dofs.shape[1]))
-        return sp.csr_matrix((np.asarray(ke).reshape(len(self.conn), -1).ravel(), (rows.ravel(), cols.ravel())), shape=(self.nd * self.n, self.nd * self.n))
+        rows, cols = self._pattern()
+        return sp.csr_matrix((np.asarray(ke).reshape(len(self.conn), -1).ravel(), (rows, cols)), shape=(self.nd * self.n, self.nd * self.n))
+
+    def _matrix_free(self, ke, free):
+
+        """The matrix of the element matrices ke restricted to the free degrees of freedom, assembled once (no slicing of the full one)."""
+
+        rows, cols = self._pattern()
+        index = np.cumsum(free) - 1
+        keep = free[rows] & free[cols]
+        n = int(free.sum())
+        return sp.csr_matrix((np.asarray(ke).reshape(-1)[keep], (index[rows[keep]], index[cols[keep]])), shape=(n, n))
 
     def _valid(self, xf):
 
@@ -301,8 +318,14 @@ class AxisymmetricMembrane:
         ge = np.asarray(self._denergy(self._elements(xf.reshape(-1, self.nd)), self.X[self.conn], self.H[self.conn]))
         return self._vector(ge), self._vector(np.abs(ge))
 
+    def _internal_elements(self, xf):
+
+        """Element tangents of the internal forces (nel, k, k)."""
+
+        return np.asarray(self._d2energy(self._elements(xf.reshape(-1, self.nd)), self.X[self.conn], self.H[self.conn]))
+
     def _internal_matrix(self, xf):
-        return self._matrix(self._d2energy(self._elements(xf.reshape(-1, self.nd)), self.X[self.conn], self.H[self.conn]))
+        return self._matrix(self._internal_elements(xf))
 
     # ----- quantities -----
 
@@ -433,12 +456,12 @@ class AxisymmetricMembrane:
             norm = measure(size, gV, V, F1, G, p)
             if verbose:
                 print(f"      Newton {it}: residuo {norm:.3e}, p = {p:.6g}", flush=True)
-            # converged; or stalled at the round-off of the residual just above tol (it no longer falls)
-            if it > 0 and (norm < tol or (norm < 100.0 * tol and norm > 0.5 * previous)):
+            # converged; or stalled at the round-off of the residual (it no longer falls) within stall_factor of tol
+            if it > 0 and (norm < tol or (norm < self.stall_factor * tol and norm > 0.5 * previous)):
                 break
             previous = norm
             xe = self._elements(xf.reshape(-1, self.nd))
-            K = (self._internal_matrix(xf) - p * self.sign * self._matrix(self._d2volume(xe)))[free][:, free]
+            K = self._matrix_free(self._internal_elements(xf) - p * self.sign * np.asarray(self._d2volume(xe)), free)
             if fixed_p:
                 dx, dp = spla.spsolve(K.tocsc(), -F1[free]), 0.0
             else:
@@ -891,8 +914,8 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
         fe = np.asarray(self._vforce(*self._args(xf)))
         return self._vector(fe), self._vector(np.abs(fe))
 
-    def _internal_matrix(self, xf):
-        return self._matrix(self._vtangent(*self._args(xf)))
+    def _internal_elements(self, xf):
+        return np.asarray(self._vtangent(*self._args(xf)))
 
     def stresses(self, x=None):
 

@@ -99,57 +99,87 @@ def _vec(M):
 class MoldSurface:
 
     """The wall of a rigid mold in 3D: triangles (m, 3) on points (k, 3) (MembraneMesh.rectangle, revolve, merge, or a mesh of a STEP), with
-    their normals (B - A) x (C - A) into the cavity (flip=True if they point out). signed_distance(x) gives the distance to the nearest triangle,
+    their normals (B - A) x (C - A) into the cavity (flip=True if they point out); triangles longer than max_edge of the size of the mold are
+    split into smaller flat ones. signed_distance(x) gives the distance to the nearest triangle,
     positive in the cavity, and the closest points; the sign from the normal of that triangle, or the mean normal of the triangles at the same
     distance (an edge or a vertex)."""
 
-    def __init__(self, points, triangles, flip=False, candidates=12):
+    def __init__(self, points, triangles, flip=False, candidates=24, max_edge=0.1, exact_within=0.1):
+        self.exact_within = float(exact_within)
         P = np.asarray(points, dtype=float)
         T = np.asarray(triangles, dtype=int)[:, :3]
         if flip:
             T = T[:, ::-1]
-        self.A, self.B, self.C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+        A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+        # Triangles longer than max_edge times the size of the mold are split in n x n flat ones (the same surface): the search for the
+        # nearest one stays local (its bounding spheres are small).
+        size = float(np.max(np.ptp(P, axis=0)))
+        longest = np.max(np.stack([np.linalg.norm(B - A, axis=1), np.linalg.norm(C - B, axis=1), np.linalg.norm(A - C, axis=1)]), axis=0)
+        parts = np.maximum(1, np.ceil(longest / (max_edge * size))).astype(int)
+        As, Bs, Cs = [A[parts == 1]], [B[parts == 1]], [C[parts == 1]]
+        for t in np.flatnonzero(parts > 1):
+            k = parts[t]
+            node = lambda i, j: A[t] + (B[t] - A[t]) * i / k + (C[t] - A[t]) * j / k
+            for i in range(k):
+                for j in range(k - i):
+                    As.append(node(i, j)[None]); Bs.append(node(i + 1, j)[None]); Cs.append(node(i, j + 1)[None])
+                    if i + j + 1 < k:
+                        As.append(node(i + 1, j)[None]); Bs.append(node(i + 1, j + 1)[None]); Cs.append(node(i, j + 1)[None])
+        self.A, self.B, self.C = np.concatenate(As), np.concatenate(Bs), np.concatenate(Cs)
         n = np.cross(self.B - self.A, self.C - self.A)
         self.normal = n / np.linalg.norm(n, axis=1)[:, None]
         centroid = (self.A + self.B + self.C) / 3.0
+        self.centroid = centroid
         self.tree = cKDTree(centroid)
         self.radius = np.max(np.linalg.norm(np.stack([self.A, self.B, self.C], axis=1) - centroid[:, None], axis=2), axis=1)
         self.r_max = float(self.radius.max())
-        self.k = min(int(candidates), len(T))
-        self.size = float(np.max(np.ptp(P, axis=0)))
+        self.k = min(int(candidates), len(self.A))
+        self.size = size
         self.points, self.triangles = P, T
 
-    def _closest(self, x, cand):
+    def _pairs(self, x, owner, c):
 
-        """Closest point of each point x[i] over its candidate triangles cand[i] (lists): distance, point, and the candidates and their distances."""
+        """Distances and closest points of the points x[owner] to the triangles c (flat arrays, grouped by owner in order)."""
 
-        lens = np.array([len(c) for c in cand])
-        rep = np.repeat(x, lens, axis=0)
-        c = np.concatenate(cand)
-        w, dist = closest_on_triangles(rep, self.A[c], self.B[c], self.C[c])
+        w, dist = closest_on_triangles(x[owner], self.A[c], self.B[c], self.C[c])
         q = w[:, 0:1] * self.A[c] + w[:, 1:2] * self.B[c] + w[:, 2:3] * self.C[c]
-        starts = np.concatenate([[0], np.cumsum(lens)[:-1]])
-        best = np.minimum.reduceat(dist, starts)
-        return dist, q, c, starts, lens, best
+        return dist, q
 
     def signed_distance(self, x):
 
-        """Exact: an upper bound from the triangles of the k nearest centroids, then every triangle whose bounding sphere comes closer than it."""
+        """Exact within exact_within of the size of the mold (where the contact is decided). The k nearest centroids give an upper bound of
+        the distance; a point whose k-th centroid is farther than that bound plus the largest bounding radius has no other candidate (the fast
+        path, vectorized); the others add every triangle of a ball query whose own bounding sphere comes closer than the bound. Farther away
+        the bound of the k nearest is returned (the point is far from the wall either way)."""
 
         x = np.atleast_2d(np.asarray(x, dtype=float))
-        _, near = self.tree.query(x, k=self.k)
-        near = near.reshape(len(x), -1)
-        _, _, _, _, _, upper = self._closest(x, list(near))
-        cand = self.tree.query_ball_point(x, upper + self.r_max)
-        cand = [np.asarray(cd, dtype=int) if len(cd) else near[i] for i, cd in enumerate(cand)]
-        dist, q, c, starts, lens, best = self._closest(x, cand)
-        owner = np.repeat(np.arange(len(x)), lens)
+        m = len(x)
+        dk, near = self.tree.query(x, k=self.k)
+        dk, near = dk.reshape(m, -1), near.reshape(m, -1)
+        owner = np.repeat(np.arange(m), near.shape[1])
+        c = near.ravel()
+        dist, q = self._pairs(x, owner, c)
+        upper = dist.reshape(m, -1).min(axis=1)
+        slow = np.flatnonzero((dk[:, -1] - self.r_max < upper) & (upper < self.exact_within * self.size))
+        if len(slow):
+            balls = self.tree.query_ball_point(x[slow], upper[slow] + self.r_max)
+            lens = np.array([len(b) for b in balls], dtype=int)
+            o2 = np.repeat(slow, lens)
+            c2 = np.concatenate([np.asarray(b, dtype=int) for b in balls])
+            lower = np.linalg.norm(x[o2] - self.centroid[c2], axis=1) - self.radius[c2]
+            keep = lower <= upper[o2] * (1.0 + 1e-12) + 1e-15 * self.size
+            o2, c2 = o2[keep], c2[keep]
+            d2, q2 = self._pairs(x, o2, c2)
+            owner, c = np.concatenate([owner, o2]), np.concatenate([c, c2])
+            dist, q = np.concatenate([dist, d2]), np.concatenate([q, q2])
+        best = np.full(m, np.inf)
+        np.minimum.at(best, owner, dist)
         on = dist <= best[owner] + 1e-12 * self.size                          # the nearest triangles (several at an edge or a vertex)
-        first = np.full(len(x), -1)
+        nrm = np.zeros((m, 3))
+        np.add.at(nrm, owner[on], self.normal[c[on]])
+        first = np.zeros(m, dtype=int)
         idx = np.flatnonzero(on)
         first[owner[idx[::-1]]] = idx[::-1]                                    # one nearest triangle per point
-        nrm = np.zeros((len(x), 3))
-        np.add.at(nrm, owner[on], self.normal[c[on]])
         qq = q[first]
         sign = np.where(np.einsum('kd,kd->k', x - qq, nrm) >= 0.0, 1.0, -1.0)
         return sign * best, qq
@@ -176,9 +206,13 @@ class Membrane3D(ViscoelasticMembrane):
         self.layers = int(layers)
         self.wrinkle = None if wrinkle is None else float(wrinkle)
         self.plane = False
-        xi, self.w = _tri_quadrature(quadrature if quadrature is not None else (1 if nne == 3 else 3))
+        # stresses: 1 point (tri3) or 3 (tri6); the volume, a polynomial of degree 4 on tri6, with 7 so that it is exact
+        xi, self.w = _tri_quadrature(quadrature if quadrature is not None else (1 if nne == 3 else 2))
         N, dN = self.element.shape(xi)
         self.N, self.dN = N, dN                                                   # (ng, nne), (ng, nne, 2)
+        xv, self.wv = _tri_quadrature(1 if nne == 3 else 3)
+        self.Nv, dNv = self.element.shape(xv)
+        self.dNv = dNv
         self._reference(xi)
         self.dofs = (3 * self.conn[:, :, None] + np.arange(3)).reshape(len(self.conn), -1)
         self.fixed = np.zeros(3 * self.n, dtype=bool)
@@ -222,12 +256,12 @@ class Membrane3D(ViscoelasticMembrane):
             e2 = np.cross(n / area[..., None], e1)
             J0 = np.stack([np.stack([np.sum(e1 * G[..., 0], -1), np.sum(e1 * G[..., 1], -1)], -1),
                            np.stack([np.sum(e2 * G[..., 0], -1), np.sum(e2 * G[..., 1], -1)], -1)], -2)
-            return np.linalg.inv(J0), n / area[..., None], area
+            return np.linalg.inv(J0), n / area[..., None], area, np.stack([e1, e2], axis=-1)
 
-        self.J0inv, self.n_ref, area = frames(self.dN)
+        self.J0inv, self.n_ref, area, self.frame = frames(self.dN)          # frame: (nel, ng, 3, 2), the reference e1, e2
         self.wdA = self.w * area                                                 # (nel, ng)
         _, dNn = self.element.shape(self.element.nodes)
-        self.J0inv_nodes, _, _ = frames(dNn)
+        self.J0inv_nodes, _, _, _ = frames(dNn)
         self.dN_nodes = dNn
 
     # ----- kernels -----
@@ -296,12 +330,14 @@ class Membrane3D(ViscoelasticMembrane):
 
             return jax.grad(work)(xf)
 
+        Nv, dNv, wv = jnp.asarray(self.Nv), jnp.asarray(self.dNv), jnp.asarray(self.wv)
+
         def volume(xf):
             xe = xf.reshape(-1, 3)
-            g = jnp.einsum('gka,kd->gda', dN, xe)
+            g = jnp.einsum('gka,kd->gda', dNv, xe)
             n = jnp.cross(g[..., 0], g[..., 1])
-            p = N @ xe
-            return 0.5 * jnp.sum(jnp.asarray(self.w) * (p[:, 0] * n[:, 0] + p[:, 1] * n[:, 1]))
+            p = Nv @ xe
+            return 0.5 * jnp.sum(wv * (p[:, 0] * n[:, 0] + p[:, 1] * n[:, 1]))
 
         axes = (0, 0, 0, 0, 0, 0, 0, 0, None)
         self._vforce = jax.jit(jax.vmap(force, in_axes=axes))
@@ -311,6 +347,9 @@ class Membrane3D(ViscoelasticMembrane):
         self._dvolume = jax.jit(jax.vmap(jax.grad(volume)))
         self._d2volume = jax.jit(jax.vmap(jax.hessian(volume)))
         self._cg = jax.jit(jax.vmap(cauchy_green))
+
+    def _internal_elements(self, xf):
+        return np.asarray(self._vtangent(*self._args(xf)))
 
     def _args(self, xf):
         return (self._elements(xf.reshape(-1, 3)), self.J0inv, self.wdA, self.H[self.conn], self.A, self.A33, self.C_n, self.aT, self.dt)
@@ -388,3 +427,37 @@ class Membrane3D(ViscoelasticMembrane):
         """fix() on the nodes where selector(X, Y, Z) is True (reference coordinates)."""
 
         self.fix(np.flatnonzero(selector(self.X[:, 0], self.X[:, 1], self.X[:, 2])), components, value)
+
+    def set_conformation(self, c_axes, directions):
+
+        """The melt at rest in the reference with a memory: c_axes (nel, ng, layers or 1, modes, 3) the conformation along two orthogonal
+        tangent directions and across the thickness, directions (nel, ng, 3) the first of them (unit, tangent; the second is n x it). Gives
+        A = c1 d1 d1 + c2 d2 d2 in the reference frame and A33 = c3 (the reference is the current state: F = I)."""
+
+        d1 = np.asarray(directions, dtype=float)
+        d2 = np.cross(self.n_ref, d1)
+        p1 = np.einsum('egd,egda->ega', d1, self.frame)                      # components in (e1, e2)
+        p2 = np.einsum('egd,egda->ega', d2, self.frame)
+        c = np.broadcast_to(np.asarray(c_axes, dtype=float), self.A.shape[:-1] + (3,))
+        c1, c2 = c[..., 0], c[..., 1]
+        q1, q2 = p1[:, :, None, None], p2[:, :, None, None]
+        self.A = np.stack([c1 * q1[..., 0] ** 2 + c2 * q2[..., 0] ** 2,
+                           c1 * q1[..., 1] ** 2 + c2 * q2[..., 1] ** 2,
+                           c1 * q1[..., 0] * q1[..., 1] + c2 * q2[..., 0] * q2[..., 1]], axis=-1)
+        self.A33 = c[..., 2].copy()
+
+    def write_vtu(self, path, **fields):
+
+        """The current surface to a VTK file (Source/Post_processing/VTK.py) with the thickness, the reference thickness, the contact (stuck,
+        stuck_time) and any other nodal fields given as name=array (n,)."""
+
+        from types import SimpleNamespace
+        from Source.Post_processing.VTK import write_vtu
+
+        mesh = SimpleNamespace(coords=np.asarray(self.x, dtype=float), conn=self.conn, element_type=self.element.name)
+        data = {'espesor': self.thickness(), 'espesor_inicial': self.H, 'pegado': self.stuck.astype(float),
+                'instante_contacto': np.nan_to_num(self.stuck_time, nan=-1.0)}
+        if self.thermal is not None:
+            data['T_media'] = self.thermal.mean()
+        data.update({k: np.asarray(v, dtype=float) for k, v in fields.items()})
+        return write_vtu(path, mesh, data)
