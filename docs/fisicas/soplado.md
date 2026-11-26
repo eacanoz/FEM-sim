@@ -266,6 +266,7 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
 | Tubo en deformación plana en un prisma cuadrado | adherencia exacta: h = H (R₀/ρ)(ρ/a)^(4/π) | lejos de las esquinas 9.8e-3, 2.4e-3, 7.3e-4 con 8, 16, 32 elementos |
 | Esfera en una esfera de facetas | contacto a la presión de la esfera libre; h = H/λ² | p 5e-4; espesor 2.8e-3 |
 | Esfera viscoelástica en un cilindro | el mismo caso axisimétrico | mediana 1.2e-2; ecuador 1.6e-2 y polo 1.5e-2 (0.13 % y 0.3 % con 4 veces más nodos) |
+| Tubo sujeto en los dos extremos, 10 × 2 elementos | el mismo caso axisimétrico | 70 % central 2.6e-2 (1.4e-2 con 20 × 4), simétrico alrededor; junto a las mordazas 9 % (la pared se tiende comprimida sobre las tapas, y en 3D puede arrugarse) |
 | Parison a 3D | el paso axisimétrico | material 1.6e-6; conformación 4e-7 |
 
 - **Parison a 3D** (`Parison.to_membrane3d(n, n_theta, order, theta0, theta1)`): el mismo paso que `to_membrane`, revuelto. Cada punto de
@@ -276,14 +277,16 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
 - **Ojo con los moldes:** una superficie con un agujero donde la membrana llega (una tapa revuelta que no toca el eje) hace saltar la distancia
   al cruzarla, y el contacto se localiza mal. Los moldes deben ser cerrados donde la pared vaya a tocarlos.
 
+- **Pasos de Newton:** un paso se rechaza si algún triángulo se pliega dentro del paso, es decir, si su normal cambia de lado respecto a la
+  del comienzo del paso. No se compara con la referencia, porque la pared puede girar 90° o más durante el soplado (junto a las mordazas se
+  tiende sobre las tapas). Compararla con la referencia paraba Newton en el tubo sujeto.
+- **Arrugas:** `wrinkle` no hace falta en los casos validados (la esfera en el cilindro da lo mismo con y sin él).
+
 ### Pendiente
 
-- **El tubo sujeto por los dos extremos no se sopla en 3D.** Los anillos se pegan enteros, pero el elemento que cruza el frente de contacto
-  tiene un nodo pegado y otro libre que se acerca a la pared, y el tramo entre ellos se acorta: una compresión de hasta −0.5 MPa. En
-  axisimétrico pasa lo mismo, pero una línea no puede arrugarse; en 3D la pared se ondula en θ y Newton no converge. No lo arreglan ni los
-  triángulos de 3 nodos ni `wrinkle` de 1 o 10 kPa. Hace falta un campo de tensiones sobre los estiramientos (como `TensionField` en S2), o
-  dejar que el nodo del frente ruede por la pared antes de pegarse.
-- **El cierre del molde, el pellizco y el parison soplado en 3D** esperan a ese punto.
+- **El cierre del molde y el pellizco:** el extremo de abajo, llevado a la costura con un movimiento impuesto y el plano de simetría como pared,
+  para que el parison se suelde con su mitad.
+- **El parison soplado en 3D** en un molde de botella.
 
 ## 9. Límites
 

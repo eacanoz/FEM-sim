@@ -348,16 +348,22 @@ class Membrane3D(ViscoelasticMembrane):
         self._d2volume = jax.jit(jax.vmap(jax.hessian(volume)))
         self._cg = jax.jit(jax.vmap(cauchy_green))
 
-    def _internal_elements(self, xf):
-        return np.asarray(self._vtangent(*self._args(xf)))
-
     def _args(self, xf):
         return (self._elements(xf.reshape(-1, 3)), self.J0inv, self.wdA, self.H[self.conn], self.A, self.A33, self.C_n, self.aT, self.dt)
 
+    def _normals(self, x):
+        _, g = self._cg(self._elements(np.asarray(x).reshape(-1, 3)), self.J0inv)
+        g = np.asarray(g)
+        return np.cross(g[..., 0], g[..., 1])
+
     def _valid(self, xf):
-        _, g = self._cg(self._elements(xf.reshape(-1, 3)), self.J0inv)
-        n = np.cross(np.asarray(g)[..., 0], np.asarray(g)[..., 1])
-        return bool(np.all(np.einsum('egd,egd->eg', n, self.n_ref) > 0.0))
+
+        """No element folds over within the step: its normal at every Gauss point keeps the side of the one at the start of the step (not of the
+        reference: a wall may turn by 90 degrees or more over the blow, as where it lies down on the end faces of the mold)."""
+
+        start = getattr(self, 'x_n', None)
+        n0 = self.n_ref if start is None else self._normals(start)
+        return bool(np.all(np.einsum('egd,egd->eg', self._normals(xf), n0) > 0.0))
 
     def _sync(self):
 

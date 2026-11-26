@@ -95,15 +95,18 @@ Segunda vuelta de S5, el 2026-11-25 (`Test/test_membrane3d.py`, 8 pruebas en 70 
   Con la tapa cerrada, el polo converge al axisimétrico (1.5 % y 0.3 % con 153 y 561 nodos; el ecuador, 0.13 % con 561).
 - **El paso del parison a 3D** (`Parison.to_membrane3d`, `Membrane3D.set_conformation`) y la salida VTK (`Membrane3D.write_vtu`).
 
+- **El tubo sujeto por los dos extremos, resuelto** (el mismo día). La causa no era la compresión sino el filtro de pasos de Newton: `_valid`
+  rechazaba todo paso en que un triángulo hubiera girado más de 90° respecto a la referencia, y junto a las mordazas la pared gira de vertical
+  a apoyada en la tapa sin invertirse. Newton acortaba el paso hasta pararse (37 de 43 pasos rechazados). Ahora `_valid` compara con la
+  orientación al empezar el paso (que ningún elemento se pliegue dentro de un paso). El tubo se sopla entero sin `wrinkle`: en el 70 % central
+  coincide con el axisimétrico (1.4 % con 20 × 4 elementos) y es simétrico alrededor (0.45 %); junto a las mordazas, donde la pared se tiende
+  sobre las tapas comprimida alrededor, el 3D se aparta del axisimétrico (8–10 %), que no puede arrugarse. La esfera en el cilindro tampoco
+  necesita ya `wrinkle` (da lo mismo). Las compresiones que se veían en los fallos eran del estado al que Newton no conseguía llegar.
+
 **Pendiente de S5:**
-- **El tubo sujeto por los dos extremos no se sopla en 3D.** El diagnóstico: los anillos se pegan enteros, pero el elemento que cruza el
-  frente de contacto tiene un nodo pegado y otro libre que se acerca a la pared, y el tramo de meridiano entre ellos se acorta, una compresión
-  de hasta −0.5 MPa. En axisimétrico pasa igual, pero una línea no tiene modo de arrugarse; en 3D la pared se ondula en θ y Newton no converge.
-  Fallan también los triángulos de 3 nodos y `wrinkle` de 1 y 10 kPa. Hace falta un modelo de arrugas que quite la rigidez a compresión de
-  verdad (campo de tensiones sobre los estiramientos, como `TensionField` en S2, en vez de suavizar la tensión), o dejar que el nodo del frente
-  ruede por la pared antes de pegarse.
-- **El cierre del molde y el pellizco:** comprimen la pared mucho más, así que esperan al punto anterior.
-- **El parison soplado en 3D:** está sujeto por los dos extremos, como el tubo, así que también espera.
+- **El cierre del molde y el pellizco** como movimiento impuesto del extremo de abajo hacia la costura, con el plano de simetría como pared
+  (el parison se suelda con su mitad simétrica).
+- **El parison soplado en 3D** en el molde de la botella (ya no hay nada que lo impida; falta el caso).
 
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,
 que es donde los errores dejan de tener referencia. S4 puede adelantarse si interesa antes la etapa de extrusión que la de inflado: no depende de S1–S3.

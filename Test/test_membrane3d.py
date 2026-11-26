@@ -2,7 +2,8 @@
 axisymmetric membrane: the signed distance to a mold of triangles; the octant of a neo-Hookean sphere through its pressure maximum (the elastic
 limit of the melt), orders 2 and 4 with triangles of 3 and 6 nodes; the viscoelastic sphere (Maxwell and Giesekus) against its ODE; a tube in plane
 strain blown into a square prism against the exact sticking solution (the free corners are arcs of uniform stretch); a sphere blown into a
-concentric sphere; and a sphere blown into a cylinder in 3D against the same in axisymmetry.
+concentric sphere; a sphere blown into a cylinder and a tube held at both ends blown into a cylinder in 3D against the same in
+axisymmetry; the hand-over of the parison to 3D and the VTK output.
 
 Run from the project root:  python -u Test/test_membrane3d.py
 """
@@ -170,9 +171,8 @@ def test_sphere_into_concentric_sphere_3d():
 def test_sphere_into_cylinder_3d_equals_axisymmetric():
 
     """The viscoelastic sphere (one mode and a solvent) blown by 20 kPa reached in 50 ms into a cylinder of radius 2 R0 and height 5 R0, as an
-    octant in 3D (wrinkle = 10 kPa: the element that straddles a contact front is compressed along the wall as its free corner approaches the
-    mold, and in 3D the wall can wrinkle around) and in axisymmetry: the thickness of the 3D wall against the axisymmetric one at the same polar
-    angle (median, equator, pole)."""
+    octant in 3D and in axisymmetry: the thickness of the 3D wall against the axisymmetric one at the same polar angle (median, equator,
+    pole)."""
 
     Rc, Hc = 2.0 * R0, 2.5 * R0
     law = ViscoelasticLaw(1e5, 1.0, 1e4)
@@ -184,7 +184,7 @@ def test_sphere_into_cylinder_3d_equals_axisymmetric():
     a.blow(0.6, 2e-3, pressure=pressure, mold=MoldProfile([(0.0, -Hc), (Rc, -Hc), (Rc, Hc), (0.0, Hc)]))
     side = revolve(np.array([Rc, Rc]), np.array([0.0, Hc]), 48, 1, 0.0, np.pi / 2)
     lid = rectangle((0.0, 0.0, Hc), (0.0, 1.05 * Rc, 0.0), (1.05 * Rc, 0.0, 0.0), 8, 8)       # closed over the axis (a lid with a hole at
-    m = octant(8, 2, law, wrinkle=1e4)                                                             # the pole spoils its contact)
+    m = octant(8, 2, law)                                                                          # the pole spoils its contact)
     m.blow(0.6, 2e-3, pressure=pressure, mold=MoldSurface(*merge(side, lid)))
     h3, ha = m.thickness(), a.thickness()
     ang3 = np.arccos(np.clip(m.X[:, 2] / R0, -1, 1))
@@ -195,6 +195,43 @@ def test_sphere_into_cylinder_3d_equals_axisymmetric():
     note(f"pegados {int(m.stuck.sum())} de {m.n} en 3D; espesor frente al axisimétrico: mediana {np.median(diff):.1e}, ecuador {eq:.1e}, "
          f"polo {pole:.1e} (con 4 veces más nodos: 1.3e-3 y 3.3e-3)")
     assert m.stuck.sum() > 0.95 * m.n and np.median(diff) < 2e-2 and eq < 2.5e-2 and pole < 2.5e-2
+
+
+def test_clamped_tube_3d_equals_axisymmetric():
+
+    """The tube held at both ends of Test/test_membrane.py (radius 10 mm, 100 mm long, 2 mm thick, viscoelastic, 0.2 MPa reached in 50 ms) blown
+    into a cylinder of radius 25 mm, as a quarter in 3D (10 x 2 elements of 6 nodes; the mold of 96 facets per quarter) and in axisymmetry. The
+    middle bulges and touches first, the contact spreads to the ends, every free node ends on the wall. In the middle 70 % of the length the 3D
+    thickness is the axisymmetric one and does not change around (to the mesh); by the clamps, where the wall lies down on the end faces and is
+    compressed around, the 3D wall departs from axisymmetry (it may wrinkle, which a meridian cannot)."""
+
+    Rt, L, Ht, Rm = 0.01, 0.1, 2e-3, 0.025
+    pressure = lambda t: 2e5 * min(t / 0.05, 1.0)
+    law = ViscoelasticLaw(1e5, 1.0, 1e4)
+    R, Z, conn = line_meridian((Rt, 0.0), (Rt, L), 10, 2)
+    a = ViscoelasticMembrane(R, Z, conn, Ht, law)
+    a.fix([0, len(R) - 1])
+    a.blow(0.5, 2e-3, pressure=pressure, mold=MoldProfile([(Rt, 0.0), (Rm, 0.0), (Rm, L), (Rt, L)]))
+    prof = np.array([(Rt, 0.0), (Rm, 0.0), (Rm, L), (Rt, L)])
+    mold = MoldSurface(*revolve(prof[:, 0], prof[:, 1], 96, 1, 0.0, np.pi / 2))
+    X, T = revolve(R, Z, 2, 2, 0.0, np.pi / 2)
+    m = Membrane3D(X, T, Ht, law)
+    m.fix_where(lambda x, y, z: (np.abs(z) < 1e-12) | (np.abs(z - L) < 1e-12))
+    m.fix_where(lambda x, y, z: np.abs(y) < 1e-12, 1, 0.0)
+    m.fix_where(lambda x, y, z: np.abs(x) < 1e-12, 0, 0.0)
+    held = m.fixed.reshape(-1, 3).all(axis=1)                                 # the clamped ends, before any node sticks
+    m.blow(0.5, 2e-3, pressure=pressure, mold=mold)
+    th = m.thickness().reshape(len(R), -1)
+    ha = a.thickness()
+    z = m.X[:, 2].reshape(len(R), -1)[:, 0]
+    inner = (z > 0.15 * L) & (z < 0.85 * L)
+    diff = np.abs(th[:, 0] / ha - 1.0)
+    around = np.ptp(th, axis=1) / th.mean(axis=1)
+    mid = len(R) // 2
+    note(f"pegados {int(m.stuck.sum())} de {int((~held).sum())} libres; centro {th[mid, 0] / Ht:.5f} H (axisimétrico {ha[mid] / Ht:.5f}); "
+         f"70 % central: diferencia {diff[inner].max():.1e}, variación alrededor {around[inner].max():.1e}; junto a las mordazas "
+         f"{diff[~inner].max():.1e} y {around[~inner].max():.1e}")
+    assert m.stuck[~held].all() and abs(th[mid, 0] / ha[mid] - 1) < 1e-2 and diff[inner].max() < 4e-2 and around[inner].max() < 5e-2
 
 
 def test_parison_hand_over_3d():

@@ -941,6 +941,7 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
 
     def _solve_step(self, t, dt, control_of, max_iterations, newton_tol):
         self.dt = float(dt)
+        self.x_n = self.x.copy()                                               # the start of the step (Membrane3D._valid)
         self._newton(control_of(t, dt), newton_tol, max_iterations)
 
     def blow(self, t_end, dt, pressure=None, volume=None, gas=None, mold=None, thermal=None, tol=None, max_iterations=40, max_search=60,
