@@ -110,9 +110,13 @@ Segunda vuelta de S5, el 2026-11-25 (`Test/test_membrane3d.py`, 8 pruebas en 70 
   con 5 kPa el aplanamiento queda en los 20 mm de abajo, como en la máquina. Resultado: el fondo deja de ser axisimétrico (a 25 mm, la pared
   es un 8 % más gruesa a lo largo de la costura que a través) y el centro sigue siéndolo.
 
+- **El parison soplado en 3D en la botella, con pellizco:** sección 9 del cuaderno `examples/Ejemplo_Extrusion_Soplado.ipynb`, con la
+  animación `examples/soplado_botella_3d.gif` (el material, sin la malla: cada triángulo evaluado en una rejilla fina y un suavizado leve solo
+  para la imagen). El diseño corregido de la sección 7 se pellizca con 1 kPa de soporte (con 5 kPa el parison, más fluido, se hincha antes de
+  cerrar) y se sopla a 60 kPa: 422 de 423 nodos en el molde. La bolsa que queda es la de las orejas, los extremos de la costura donde la pared se
+  dobla y el material se amontona: sus elementos se aplastan (el espesor se dispara) y la membrana no puede seguir.
+
 **Pendiente de S5:**
-- **El parison soplado en 3D** en el molde de la botella, con pellizco (ya no hay nada que lo impida; falta montar el caso, por ejemplo en el
-  cuaderno).
 - **La soldadura de la costura:** aquí es una línea; en la máquina, las cuchillas del molde aplastan una franja de unos milímetros.
 
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,

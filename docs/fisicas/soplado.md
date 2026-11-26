@@ -289,9 +289,10 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
   no tiene rigidez a flexión, y aplanar un cilindro no la estira, así que sin presión todo el tubo se aplana hasta arriba. Con 5 kPa el
   aplanamiento queda abajo.
 
+- **Ejemplo completo en 3D:** la sección 9 del cuaderno sopla el parison corregido en la botella con pellizco y lo anima (`examples/soplado_botella_3d.gif`). Se detiene con la última bolsa en las orejas de la costura, donde la pared se dobla y una membrana no puede representar el material amontonado.
+
 ### Pendiente
 
-- **El parison soplado en 3D en una botella**, con pellizco.
 - **La soldadura de la costura** como una franja aplastada por las cuchillas del molde (aquí es una línea).
 
 ## 9. Límites
