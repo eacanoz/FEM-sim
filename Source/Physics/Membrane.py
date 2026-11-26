@@ -939,9 +939,22 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
         self.lam_n = np.asarray(lam).transpose(0, 2, 1).copy()
         self.c, self.sigma = np.asarray(c).copy(), np.asarray(s).copy()
 
+    def prescribe(self, nodes, path):
+
+        """Move nodes along path(t) -> positions (k, nd) during blow (held: their positions at the end of every step come from the path). For
+        the closing of the mold: the bottom end of the parison taken to the seam of the pinch."""
+
+        nodes = np.atleast_1d(np.asarray(nodes, dtype=int))
+        self.fix(nodes)
+        if not hasattr(self, 'paths'):
+            self.paths = []
+        self.paths.append((nodes, path))
+
     def _solve_step(self, t, dt, control_of, max_iterations, newton_tol):
         self.dt = float(dt)
         self.x_n = self.x.copy()                                               # the start of the step (Membrane3D._valid)
+        for nodes, path in getattr(self, 'paths', []):
+            self.x[nodes] = np.asarray(path(t), dtype=float).reshape(len(nodes), -1)
         self._newton(control_of(t, dt), newton_tol, max_iterations)
 
     def blow(self, t_end, dt, pressure=None, volume=None, gas=None, mold=None, thermal=None, tol=None, max_iterations=40, max_search=60,
@@ -987,6 +1000,8 @@ class ViscoelasticMembrane(AxisymmetricMembrane):
                     self._sync()
             tau = min(step, t_end - self.t)
             if not np.any(~self.fixed):                                        # all of the wall on the mold: it cools (and relaxes) in place
+                if thermal is None:                                            # (the band may have stuck the last free nodes)
+                    break
                 self.dt = tau
                 self._accept()
                 self.t += tau

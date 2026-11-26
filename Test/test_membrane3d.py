@@ -145,6 +145,63 @@ def test_tube_into_square_prism_exact():
     assert far[0] > far[1] > far[2] and far[2] < 1.5e-3 and np.log2(far[1] / far[2]) > 1.5
 
 
+def test_pinch_then_blow():
+
+    """The mold closing on the tube of the previous test (a quarter, 10 x 2 elements of 6 nodes): over 50 ms the bottom ring is taken to the
+    seam of the pinch (prescribe), the quarter circle laid flat on y = 0 with its length (x = R (pi/2 - theta)), while 5 kPa of support air keep
+    the tube round (a membrane has no bending stiffness: without it the whole tube flattens). Then 0.2 MPa blows it into a cylinder with a flat
+    bottom. At the end of the closing the seam is where it was taken and the flattening stays at the bottom (the rings 40 mm up are round to
+    5 %); after the blow every free node is on the mold, the wall material is kept, and the bottom is not axisymmetric (25 mm up the wall is
+    thicker along the seam than across it) while the middle is."""
+
+    Rt, L, Ht, Rm, t_close = 0.01, 0.1, 2e-3, 0.025, 0.05
+    law = ViscoelasticLaw(1e5, 1.0, 1e4)
+    pressure = lambda t: 5e3 * min(t / 0.01, 1.0) if t <= t_close else 5e3 + 1.95e5 * min((t - t_close) / 0.05, 1.0)
+    R, Z, _ = line_meridian((Rt, 0.0), (Rt, L), 10, 2)
+    X, T = revolve(R, Z, 2, 2, 0.0, np.pi / 2)
+    m = Membrane3D(X, T, Ht, law)
+    m.fix_where(lambda x, y, z: np.abs(y) < 1e-12, 1, 0.0)
+    m.fix_where(lambda x, y, z: np.abs(x) < 1e-12, 0, 0.0)
+    m.fix_where(lambda x, y, z: np.abs(z - L) < 1e-12)
+    bottom = np.flatnonzero(np.abs(m.X[:, 2]) < 1e-12)
+    theta = np.arctan2(m.X[bottom, 1], m.X[bottom, 0])
+    start = m.X[bottom].copy()
+    seam = np.column_stack([Rt * (np.pi / 2 - theta), 0 * theta, 0 * theta])
+
+    def path(t):
+        u = min(t / t_close, 1.0)
+        u = u * u * (3 - 2 * u)
+        return (1 - u) * start + u * seam
+
+    m.prescribe(bottom, path)
+    held = m.fixed.reshape(-1, 3).all(axis=1)
+    side = revolve(np.array([Rm, Rm]), np.array([0.0, L]), 96, 1, 0.0, np.pi / 2)
+    floor = rectangle((0.0, 0.0, 0.0), (1.05 * Rm, 0.0, 0.0), (0.0, 1.05 * Rm, 0.0), 8, 8)
+    top = revolve(np.array([Rm, Rt]), np.array([L, L]), 96, 1, 0.0, np.pi / 2)
+    mold = MoldSurface(*merge(side, floor, top))
+    closed = {}
+
+    def at_close(mb):
+        if 'x' not in closed and mb.t >= t_close - 1e-12:
+            closed['x'] = mb.x.copy()
+
+    m.blow(0.4, 2e-3, pressure=pressure, mold=mold, on_step=at_close)
+    xc = closed['x']
+    err_seam = np.max(np.abs(xc[bottom] - seam))
+    ring = np.abs(m.X[:, 2] - 0.04) < 1e-9
+    roundness = abs(xc[ring, 0].max() / xc[ring, 1].max() - 1)
+    h = m.thickness()
+    th = np.arctan2(m.X[:, 1], m.X[:, 0])
+    def ratio(z0):
+        r = np.abs(m.X[:, 2] - z0) < 1e-9
+        return h[r & (np.abs(th) < 1e-9)].mean() / h[r & (np.abs(th - np.pi / 2) < 1e-9)].mean()
+    low, mid = ratio(0.025), ratio(0.05)
+    note(f"costura {err_seam:.1e} m; anillo a 40 mm redondo a {roundness:.1e}; pegados {int(m.stuck[~held].sum())} de {int((~held).sum())}; "
+         f"espesor a lo largo / a través de la costura: {low:.3f} a 25 mm, {mid:.4f} a 50 mm")
+    assert err_seam < 1e-12 and roundness < 0.05 and m.stuck[~held].all()
+    assert abs(m.polymer_volume() / m.polymer_volume(m.X) - 1) < 1e-12 and low > 1.03 and abs(mid - 1) < 0.01
+
+
 def test_sphere_into_concentric_sphere_3d():
 
     """The octant of the sphere blown (elastic limit) into the octant of a concentric spherical mold of radius 2.5 R0 (40 x 40 flat triangles,

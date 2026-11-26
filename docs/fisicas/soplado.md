@@ -267,6 +267,7 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
 | Esfera en una esfera de facetas | contacto a la presión de la esfera libre; h = H/λ² | p 5e-4; espesor 2.8e-3 |
 | Esfera viscoelástica en un cilindro | el mismo caso axisimétrico | mediana 1.2e-2; ecuador 1.6e-2 y polo 1.5e-2 (0.13 % y 0.3 % con 4 veces más nodos) |
 | Tubo sujeto en los dos extremos, 10 × 2 elementos | el mismo caso axisimétrico | 70 % central 2.6e-2 (1.4e-2 con 20 × 4), simétrico alrededor; junto a las mordazas 9 % (la pared se tiende comprimida sobre las tapas, y en 3D puede arrugarse) |
+| Pellizco y soplado del tubo (10 × 2 elementos) | costura, redondez, simetría | costura exacta; anillo a 40 mm redondo a 2.7 % al cerrar; todo en el molde; a 25 mm, 7.9 % más grueso a lo largo de la costura que a través; a 50 mm, simétrico (0.15 %) |
 | Parison a 3D | el paso axisimétrico | material 1.6e-6; conformación 4e-7 |
 
 - **Parison a 3D** (`Parison.to_membrane3d(n, n_theta, order, theta0, theta1)`): el mismo paso que `to_membrane`, revuelto. Cada punto de
@@ -282,11 +283,16 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
   tiende sobre las tapas). Compararla con la referencia paraba Newton en el tubo sujeto.
 - **Arrugas:** `wrinkle` no hace falta en los casos validados (la esfera en el cilindro da lo mismo con y sin él).
 
+- **Cierre del molde y pellizco** (`prescribe(nodos, trayectoria)`, válido también en axisimétrico): los nodos siguen una trayectoria
+  impuesta en el tiempo durante `blow`. Para el pellizco, el anillo de abajo se lleva a la costura: el cuarto de circunferencia se tiende sobre
+  y = 0 con su longitud, x = R(π/2 − θ). El tubo queda cerrado por la costura. Hace falta **aire de soporte** durante el cierre: una membrana
+  no tiene rigidez a flexión, y aplanar un cilindro no la estira, así que sin presión todo el tubo se aplana hasta arriba. Con 5 kPa el
+  aplanamiento queda abajo.
+
 ### Pendiente
 
-- **El cierre del molde y el pellizco:** el extremo de abajo, llevado a la costura con un movimiento impuesto y el plano de simetría como pared,
-  para que el parison se suelde con su mitad.
-- **El parison soplado en 3D** en un molde de botella.
+- **El parison soplado en 3D en una botella**, con pellizco.
+- **La soldadura de la costura** como una franja aplastada por las cuchillas del molde (aquí es una línea).
 
 ## 9. Límites
 

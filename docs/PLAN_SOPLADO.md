@@ -103,10 +103,17 @@ Segunda vuelta de S5, el 2026-11-25 (`Test/test_membrane3d.py`, 8 pruebas en 70 
   sobre las tapas comprimida alrededor, el 3D se aparta del axisimétrico (8–10 %), que no puede arrugarse. La esfera en el cilindro tampoco
   necesita ya `wrinkle` (da lo mismo). Las compresiones que se veían en los fallos eran del estado al que Newton no conseguía llegar.
 
+- **El cierre del molde y el pellizco, hecho** (`prescribe` en el solver común: nodos con una trayectoria impuesta en el tiempo). El anillo de
+  abajo se lleva a la costura en 50 ms, el cuarto de circunferencia tendido sobre y = 0 con su longitud, y luego se sopla. No hace falta el
+  plano de simetría como pared: el tubo queda cerrado por la costura y la presión separa las dos capas por encima. **Aire de soporte:** una
+  membrana no tiene rigidez a flexión y aplanar un cilindro no la estira, así que sin presión todo el tubo se aplana hasta arriba al cerrar;
+  con 5 kPa el aplanamiento queda en los 20 mm de abajo, como en la máquina. Resultado: el fondo deja de ser axisimétrico (a 25 mm, la pared
+  es un 8 % más gruesa a lo largo de la costura que a través) y el centro sigue siéndolo.
+
 **Pendiente de S5:**
-- **El cierre del molde y el pellizco** como movimiento impuesto del extremo de abajo hacia la costura, con el plano de simetría como pared
-  (el parison se suelda con su mitad simétrica).
-- **El parison soplado en 3D** en el molde de la botella (ya no hay nada que lo impida; falta el caso).
+- **El parison soplado en 3D** en el molde de la botella, con pellizco (ya no hay nada que lo impida; falta montar el caso, por ejemplo en el
+  cuaderno).
+- **La soldadura de la costura:** aquí es una línea; en la máquina, las cuchillas del molde aplastan una franja de unos milímetros.
 
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,
 que es donde los errores dejan de tener referencia. S4 puede adelantarse si interesa antes la etapa de extrusión que la de inflado: no depende de S1–S3.
