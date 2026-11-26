@@ -308,7 +308,7 @@ def test_newton_stops_at_the_round_off_floor():
 
     for _ in range(3):
         model = solve(ProblemType.nonlinear)
-        assert model.nonlinear_converged and model.newton_iterations <= 4, model.newton_iterations
+        assert model.nonlinear_converged and model.newton_iterations <= 6, model.newton_iterations     # 2 to 5 seen (round-off of PARDISO)
         error = np.max(np.abs(np.asarray(model.sol['u']) - reference)) / np.max(np.abs(reference))
         assert error < 1e-7, error
 
