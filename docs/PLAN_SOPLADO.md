@@ -119,6 +119,17 @@ Segunda vuelta de S5, el 2026-11-25 (`Test/test_membrane3d.py`, 8 pruebas en 70 
 **Pendiente de S5:**
 - **La soldadura de la costura:** aquí es una línea; en la máquina, las cuchillas del molde aplastan una franja de unos milímetros.
 
+S6, **en parte**, el 2026-11-25: `Source/Physics/WallWarpage.py` y `Test/test_wall_warpage.py` (3 pruebas). La pared axisimétrica al expulsarla
+(su forma en el molde, el espesor de cada nodo y su perfil de temperatura) pasa a un sólido delgado de hex27 en un cuarto con simetría; cada
+capa contrae de su temperatura a la ambiente y `Elasticity` da el alabeo y las tensiones residuales. Validado: la contracción uniforme sin
+tensión (exacta) y el cilindro largo con gradiente a través de la pared frente a la flexión impedida en las dos direcciones (tensiones a 1 %,
+radio medio a 0.8 %). **Pendiente de S6:**
+- La contracción por orientación (anisótropa, desde la conformación congelada del fundido) y la cristalinidad de cada capa (el PEAD contrae
+  mucho más al cristalizar que por dilatación térmica): hoy solo la contracción isótropa del PVT o de una ley dada.
+- Las tensiones que se forman dentro del molde antes de expulsar (la pared se supone libre de tensiones al salir).
+- La pared de `Membrane3D` (triángulos): necesita elementos de cuña (prisma de 18 nodos) en `Elasticity`.
+- Un PVT de PEAD; un ejemplo en el cuaderno.
+
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,
 que es donde los errores dejan de tener referencia. S4 puede adelantarse si interesa antes la etapa de extrusión que la de inflado: no depende de S1–S3.
 

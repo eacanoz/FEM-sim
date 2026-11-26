@@ -1,6 +1,6 @@
 # Soplado: parison y membrana axisimétrica (`Parison`, `AxisymmetricMembrane`, `ViscoelasticMembrane`)
 
-Fuente: `Source/Physics/Membrane.py`. Plan y etapas en [PLAN_SOPLADO.md](../PLAN_SOPLADO.md); esta página cubre las etapas S1 (inflado libre), S2 (molde con adherencia) S3 (fundido viscoelástico en el tiempo, gas y calor) y S4 (el parison: hinchamiento en el dado anular, descuelgue y paso a la membrana). No es una física de
+Fuente: `Source/Physics/Membrane.py`. Plan y etapas en [PLAN_SOPLADO.md](../PLAN_SOPLADO.md); esta página cubre las etapas S1 (inflado libre), S2 (molde con adherencia) S3 (fundido viscoelástico en el tiempo, gas y calor) y S4 (el parison: hinchamiento en el dado anular, descuelgue y paso a la membrana), S5 (la membrana 3D) y S6 (contracción y alabeo al expulsar). No es una física de
 `psc`: es un objeto propio, como `Mold` o `Elasticity`, que no pasa por `Model` ni por `System`.
 
 ## 1. Qué resuelve
@@ -295,7 +295,43 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
 
 - **La soldadura de la costura** como una franja aplastada por las cuchillas del molde (aquí es una línea).
 
-## 9. Límites
+## 9. Contracción y alabeo al expulsar (S6, en parte)
+
+```python
+from Source.Physics.WallWarpage import WallWarpage
+
+w = WallWarpage(m, n_theta=4, theta1=np.pi / 2, layers=4, E=1e9, nu=0.4)   # m: la membrana axisimétrica (orden 2) en el molde
+w.set_temperature(thermal.T)                       # las columnas de WallThermal al expulsar (o un valor por nodo, o un número)
+u = w.solve(pvt)                                   # un TaitPVT (Warpage.shrinkage_strain) o una función eps(T)
+ur, uz = w.midsurface()                            # el desplazamiento de la superficie media a lo largo del meridiano
+hoop, axial = w.hoop_axial()                       # las tensiones residuales de aro y axiales en los nodos
+```
+
+- **Sólido de la pared:** el meridiano revuelto en un cuarto (n_theta elementos) y empujado ±h/2 por su normal, con el espesor de cada nodo.
+  Son hexaedros de 27 nodos: una caja de `generate3DMesh` cuyos nodos se llevan a la pared, así la conectividad de gmsh viene hecha. Los nodos a
+  lo largo del meridiano son los de la membrana.
+- **Contracción:** la pared se supone libre de tensiones al expulsarla, como en `Warpage.py`. Cada capa contrae igual en todas las direcciones
+  desde su temperatura (las columnas de `WallThermal`, interpoladas a través del espesor) hasta la ambiente. Lo que la pieza libre no puede dar
+  a cada capa queda como alabeo y tensiones residuales.
+- **Apoyos:** los planos de simetría x = 0 e y = 0 y un nodo fijo en z (la mitad del meridiano).
+
+### Validación de S6 (`Test/test_wall_warpage.py`)
+
+| Caso | Referencia | Resultado |
+|---|---|---|
+| Temperatura uniforme | u = ε x, sin tensión | 7e-11 y 2e-11 |
+| Cilindro largo (R = 20 mm, h = 1 mm) con la temperatura lineal a través de la pared | flexión impedida en las dos direcciones: σ = E(ε̄ − ε(z))/(1 − ν), ±E α ΔT/(2(1 − ν)) en las caras | aro 0.84 % y axial 0.97 % a media longitud; radio medio 0.76 % |
+| Tubo soplado con calor y expulsado a los 4 s | simetría; el radio entre las contracciones de sus capas | simétrico a 1e-11 |
+
+### Pendiente
+
+- **Contracción por orientación:** anisótropa, a partir de la conformación congelada. Y la cristalinidad de cada capa, que en el PEAD domina
+  la contracción.
+- **Tensiones de antes de la expulsión:** las que se forman dentro del molde.
+- **La pared de `Membrane3D`:** necesita elementos de cuña.
+- **Un PVT de PEAD.**
+
+## 10. Límites
 
 - **Saltos** (*snap-through*). Una parte de la pared que pasa su máximo de presión sin un equilibrio cercano no se puede seguir de forma
   cuasi-estática. Ejemplo: un tubo sujeto por los dos extremos y soplado en un cilindro. Primero se forma un abultamiento local en el centro,
