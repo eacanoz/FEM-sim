@@ -283,6 +283,15 @@ class Mesh:
             gmsh.finalize()
 
     @classmethod
+    def from_cad(cls, path, size=None, **kwargs):
+
+        """Mesh from a CAD file (STEP, IGES, BREP), an STL or a mesh file, meshed with gmsh when needed: see Pre_processing/CAD.py
+        (size, dim, order, groups, scale, ...)."""
+
+        from .CAD import import_geometry
+        return import_geometry(path, size=size, **kwargs)
+
+    @classmethod
     def from_arrays(cls, coords, conn, element_type='tri3', regions=None):
 
         """Mesh from node coordinates (n, 2 or 3) and the element connectivity (nel, nne) in the node order of Elements.py:
@@ -301,12 +310,13 @@ class Mesh:
         return mesh
 
     @classmethod
-    def from_gmsh_model(cls, surface=False):
+    def from_gmsh_model(cls, surface=False, scale=1.0):
 
         """Mesh from the gmsh model that is currently open (mesh it first with gmsh.model.mesh.generate(2), or generate(3) for a
         3D mesh; for quadratic elements, also gmsh.model.mesh.setOrder(2)). surface=True: a mesh of 2D elements keeps its three
         coordinates, a surface in space (the plates of a part joined at edges, T joints included); the Discretization then works with
-        tangential gradients. The orientation of its elements is kept (on a folded surface there is no common sense of rotation)."""
+        tangential gradients. The orientation of its elements is kept (on a folded surface there is no common sense of rotation).
+        scale multiplies the coordinates (1e-3: a model in mm to metres)."""
 
         import gmsh
 
@@ -330,7 +340,7 @@ class Mesh:
         tags = np.array(node_lists[0], dtype=int).reshape(-1, nne)
         all_tags, all_xyz, _ = gmsh.model.mesh.getNodes()
         width = 3 if (surface and mesh_dim == 2) else mesh_dim
-        coords = dict(zip((int(t) for t in all_tags), np.asarray(all_xyz).reshape(-1, 3)[:, :width]))
+        coords = dict(zip((int(t) for t in all_tags), np.asarray(all_xyz).reshape(-1, 3)[:, :width] * float(scale)))
 
         used = sorted(set(tags.ravel().tolist()))
         index = {tag: i for i, tag in enumerate(used)}

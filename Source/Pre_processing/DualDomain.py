@@ -307,18 +307,13 @@ class DualDomain:
         refined by curvature: `curvature` elements per 2 pi) and builds the skins. gmsh reads STEP in mm: the sizes are in mm, and
         scale=1e-3 gives the skins in metres (for HeleShawFilling, in SI)."""
 
-        import gmsh
+        from .CAD import gmsh_session, load_model
 
-        gmsh.initialize()
-        gmsh.option.setNumber("General.Terminal", 0)
-        try:
-            gmsh.model.occ.importShapes(str(path))
-            gmsh.model.occ.synchronize()
+        with gmsh_session() as gmsh:
+            load_model(gmsh, path)
             gmsh.option.setNumber('Mesh.MeshSizeMax', size)
             gmsh.option.setNumber('Mesh.MeshSizeMin', size_min if size_min is not None else size / 3)
             if curvature:
                 gmsh.option.setNumber('Mesh.MeshSizeFromCurvature', curvature)
             gmsh.model.mesh.generate(2)
             return cls.from_gmsh_model(angle=angle, scale=scale)
-        finally:
-            gmsh.finalize()
