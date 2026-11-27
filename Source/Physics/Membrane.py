@@ -779,16 +779,24 @@ class WallThermal:
 
     with a conductance 1 / (1/h_face + (h/m)/(2k)) from each face cell to its fluid: the blow air (h_inside, T_inside), the outside air
     (h_outside, T_outside) where the node is free, and the mold (h_contact, T_mold) where it is stuck. The mold is at a fixed temperature here
-    (its conduction, Source/Physics/Mold.py, is not coupled yet). No viscous heating and no latent heat. T in C, SI units."""
+    (its conduction, Source/Physics/Mold.py, is not coupled yet). No viscous heating.
+
+    kinetics (a Crystallization.NakamuraHoffman): every cell carries its Nakamura time tau (d tau = K(T) dt, with the temperature at the start
+    of the step) and its relative crystallinity X = 1 - exp(-tau^n); latent [J/kg] (the heat of fusion times the maximum crystallinity) is then
+    released as rho latent dX/dt, a source at the start of the step (explicit: it lags one step). T in C, SI units."""
 
     def __init__(self, membrane, T0, rho, cp, k, cells=10, h_inside=20.0, T_inside=25.0, h_outside=10.0, T_outside=25.0, h_contact=2000.0,
-                 T_mold=20.0):
+                 T_mold=20.0, kinetics=None, latent=0.0):
         self.membrane = membrane
         self.cells = int(cells)
         self.T = np.broadcast_to(np.asarray(T0, dtype=float)[..., None] if np.ndim(T0) else float(T0), (membrane.n, self.cells)).copy()
         self.rho, self.cp, self.k = float(rho), float(cp), float(k)
         self.h_inside, self.T_inside, self.h_outside, self.T_outside = float(h_inside), float(T_inside), float(h_outside), float(T_outside)
         self.h_contact, self.T_mold = float(h_contact), float(T_mold)
+        self.kinetics, self.latent = kinetics, float(latent)
+        self.tau = np.zeros_like(self.T)
+        self.X = None if kinetics is None else np.zeros_like(self.T)
+        self.time = 0.0
 
     def step(self, dt, thickness=None, contact=None):
 
@@ -810,6 +818,12 @@ class WallThermal:
         upper = lower.copy()
         diag = np.repeat((cap + 2.0 * g)[:, None], m, axis=1)
         rhs = cap[:, None] * self.T
+        if self.kinetics is not None:
+            self.tau = self.tau + self.kinetics.rate(self.T) * dt
+            X = self.kinetics.crystallinity(self.tau)
+            rhs += self.rho * self.latent * dz[:, None] * (X - self.X) / dt
+            self.X = X
+        self.time += dt
         if m == 1:
             diag[:, 0] = cap + U_in + U_out
         else:

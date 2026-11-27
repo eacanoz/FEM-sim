@@ -1,6 +1,6 @@
 # Soplado: parison y membrana axisimétrica (`Parison`, `AxisymmetricMembrane`, `ViscoelasticMembrane`)
 
-Fuente: `Source/Physics/Membrane.py`. Plan y etapas en [PLAN_SOPLADO.md](../PLAN_SOPLADO.md); esta página cubre las etapas S1 (inflado libre), S2 (molde con adherencia) S3 (fundido viscoelástico en el tiempo, gas y calor) y S4 (el parison: hinchamiento en el dado anular, descuelgue y paso a la membrana), S5 (la membrana 3D) y S6 (contracción y alabeo al expulsar). No es una física de
+Fuente: `Source/Physics/Membrane.py`. Plan y etapas en [PLAN_SOPLADO.md](../PLAN_SOPLADO.md); esta página cubre las etapas S1 (inflado libre), S2 (molde con adherencia) S3 (fundido viscoelástico en el tiempo, gas y calor) y S4 (el parison: hinchamiento en el dado anular, descuelgue y paso a la membrana), S5 (la membrana 3D) y S6 (contracción y alabeo al expulsar, con la cristalización de la pared). No es una física de
 `psc`: es un objeto propio, como `Mold` o `Elasticity`, que no pasa por `Model` ni por `System`.
 
 ## 1. Qué resuelve
@@ -295,41 +295,72 @@ m.blow(t_end, dt, pressure=..., mold=mold, thermal=WallThermal(m, ...))
 
 - **La soldadura de la costura** como una franja aplastada por las cuchillas del molde (aquí es una línea).
 
-## 9. Contracción y alabeo al expulsar (S6, en parte)
+## 9. Contracción y alabeo al expulsar (S6)
 
 ```python
-from Source.Physics.WallWarpage import WallWarpage
+from Source.Physics.WallWarpage import WallWarpage, WallWarpage3D, record, cool_in_air
 
-w = WallWarpage(m, n_theta=4, theta1=np.pi / 2, layers=4, E=1e9, nu=0.4)   # m: la membrana axisimétrica (orden 2) en el molde
-w.set_temperature(thermal.T)                       # las columnas de WallThermal al expulsar (o un valor por nodo, o un número)
-u = w.solve(pvt)                                   # un TaitPVT (Warpage.shrinkage_strain) o una función eps(T)
-ur, uz = w.midsurface()                            # el desplazamiento de la superficie media a lo largo del meridiano
-hoop, axial = w.hoop_axial()                       # las tensiones residuales de aro y axiales en los nodos
+thermal = WallThermal(m, 200.0, 950.0, hdpe.Cp, hdpe.k, cells=8, ..., kinetics=hdpe.kinetics, latent=hdpe.latent)   # cristaliza cada celda
+snaps = []
+m.blow(6.0, 2e-3, ..., thermal=thermal, on_step=lambda mb: snaps.append(record(mb, thermal)))   # instantáneas en el molde
+snaps += cool_in_air(thermal, 30.0, 0.05, every=20, t0=m.t)                                     # y al aire, ya expulsada
+
+w = WallWarpage(m, n_theta=4, layers=3, E=1e9, nu=0.4)  # m axisimétrica de orden 2; WallWarpage3D(m3, layers) para una Membrane3D de tri6
+w.set_orientation(0.05)                                 # el 5 % de la orientación congelada se recupera
+u = w.history(snaps, hdpe.pvt, T_solid=125.0, X_solid=0.3)   # tensiones desde que solidifica cada capa, con el molde sujetando
+ur, uz = w.midsurface(); hoop, axial = w.hoop_axial(); s, vm = w.stresses()
+
+w.set_temperature(thermal.T); w.set_crystallinity(thermal.X); u = w.solve(hdpe.pvt)   # o la pared sin tensión al expulsar
 ```
 
 - **Sólido de la pared:** el meridiano revuelto en un cuarto (n_theta elementos) y empujado ±h/2 por su normal, con el espesor de cada nodo.
   Son hexaedros de 27 nodos: una caja de `generate3DMesh` cuyos nodos se llevan a la pared, así la conectividad de gmsh viene hecha. Los nodos a
-  lo largo del meridiano son los de la membrana.
-- **Contracción:** la pared se supone libre de tensiones al expulsarla, como en `Warpage.py`. Cada capa contrae igual en todas las direcciones
-  desde su temperatura (las columnas de `WallThermal`, interpoladas a través del espesor) hasta la ambiente. Lo que la pieza libre no puede dar
-  a cada capa queda como alabeo y tensiones residuales.
-- **Apoyos:** los planos de simetría x = 0 e y = 0 y un nodo fijo en z (la mitad del meridiano).
+  lo largo del meridiano son los de la membrana. Apoyos: los planos de simetría x = 0 e y = 0 y, si el molde no sujeta la pieza, un nodo fijo
+  en z.
+- **Pared 3D (`WallWarpage3D`):** cada triángulo de 6 nodos de una `Membrane3D`, empujado por la normal de sus nodos, es una cuña de 18 nodos por
+  capa, partida en tres tet10. La diagonal de cada cara cuadrilátera va de la base de su vértice de menor número a la tapa del otro, así las
+  cuñas vecinas casan, y todos los nodos medios de los tetraedros son nodos de la cuña. Los planos de simetría se buscan en la malla (la normal
+  de sus nodos se proyecta en el plano). Los modos rígidos que dejan libres los apoyos se sujetan con multiplicadores de Lagrange.
+- **Contracción por volumen:** cada capa cambia de tamaño, igual en todas las direcciones, con su volumen específico a presión ambiente: la
+  temperatura, y la cristalinidad relativa X si se conoce (`TaitPVT.specific_volume_crystallinity`: (1 − X) v_fundido + X v_sólido). La
+  deformación entre dos estados es la diferencia de ln(v)/3.
+- **Cristalización en la pared:** `WallThermal(..., kinetics=NakamuraHoffman, latent=ΔH)` lleva en cada celda el tiempo de Nakamura
+  (dτ = K(T) dt con la temperatura del principio del paso) y X = 1 − exp(−τⁿ), y suelta el calor latente ρ ΔH dX/dt como fuente (explícita:
+  va un paso por detrás).
+- **Orientación:** la conformación del fundido (meridiano, aro y espesor en el axisimétrico; c = F A Fᵀ + c₃₃ n n en 3D) queda congelada; una
+  fracción `recovery` de su deformación elástica vuelve al relajar la pieza, ε = −recovery dev(L) con L = Σ G_m ln(c_m)/(2 Σ G_m). Conserva el
+  volumen. `recovery` depende del material y de lo que pasa después de expulsar: hay que ajustarlo con contracciones medidas.
+- **Dos hipótesis:**
+  - `solve()`: la pared sin tensión al expulsar, como `Warpage.py`; cada capa va de su estado al expulsar al de la sala de una vez.
+  - `history()`: elasticidad lineal incremental sobre las instantáneas. Una capa es sólida desde que su temperatura baja de `T_solid` (o su
+    cristalinidad pasa de `X_solid`); fundida, tiene un módulo `E_melt` E (1e-6) y ninguna deformación propia. La cara del molde está sujeta
+    donde el nodo de la membrana está pegado o sujeto (el pellizco y el pin de soplado son parte del molde) hasta la expulsión; después se
+    suelta, y la tensión que sujetaba el molde se vuelve alabeo. Cada capa nace sin tensión. Al final la pieza libre se enfría a la
+    temperatura de la sala y recupera la orientación.
 
 ### Validación de S6 (`Test/test_wall_warpage.py`)
 
 | Caso | Referencia | Resultado |
 |---|---|---|
-| Temperatura uniforme | u = ε x, sin tensión | 7e-11 y 2e-11 |
+| Temperatura uniforme | u = ε x, sin tensión | 1e-10 y 2e-11 |
 | Cilindro largo (R = 20 mm, h = 1 mm) con la temperatura lineal a través de la pared | flexión impedida en las dos direcciones: σ = E(ε̄ − ε(z))/(1 − ν), ±E α ΔT/(2(1 − ν)) en las caras | aro 0.84 % y axial 0.97 % a media longitud; radio medio 0.76 % |
 | Tubo soplado con calor y expulsado a los 4 s | simetría; el radio entre las contracciones de sus capas | simétrico a 1e-11 |
+| Columna adiabática con la cinética del PEAD a 115 °C | X = 1 − exp(−(K t)ⁿ); con calor latente, T − T₀ = ΔH X / c_p | 7e-16 y 2e-15 |
+| Pared con la misma conformación (4, ½, ½) y recuperación 0.3 | −0.3 dev(ln c/2), compatible: sin tensión | 2e-11 y 1e-11 |
+| Todas las capas sólidas desde el principio, el molde sujeta la mitad del enfriamiento | la solución libre (la elasticidad lineal no recuerda el camino) | 1e-10 |
+| La pared del cilindro enfriada desde el molde (T = 170 − 20 ζ − 60 t (½ + ζ)), sólida bajo 120 °C, expulsada a 0.8 s | la pared delgada por capas en 1D con los mismos puntos de Gauss y pesos (en el molde sin deformación en el plano, después uniforme sin fuerza neta) | aro y axial 2.3 % de E α (T_s − T_sala)/(1 − ν), radio 0.5 %; el resto es del orden de h/R (con R/h = 200 baja a 1.7 %) |
+| Tubo de PEAD soplado, 3 s en el molde y 20 s al aire, sólido con X > 0.3 | simetría; contracción de unos pocos por ciento; la orientación de aro añade contracción de aro | aro 3.6 % y axial 3.9 % en la pared lateral; con el 5 % de la orientación, aro 4.4 % y axial 3.9 % |
+| 3D: octante de esfera (R = 50 mm, h = 1 mm), contracción uniforme, planos x, y, z | u = ε x sin tensión | 1e-11 y 2e-11 |
+| 3D: lámina plana sin planos de simetría, fundido estirado a 30° | la deformación −0.3 dev(ln c/2) en ese marco, cortantes incluidos | 1e-12; la historia sujeta y soltada frente a la libre 1e-9 |
+| 3D: el cilindro largo en un cuarto de tet10 | el axisimétrico de hex27 y la flexión impedida | radio 2e-5 (dispersión alrededor 0.5 %); aro 1.8 % y axial 1.9 % |
 
-### Pendiente
+### Límites de S6
 
-- **Contracción por orientación:** anisótropa, a partir de la conformación congelada. Y la cristalinidad de cada capa, que en el PEAD domina
-  la contracción.
-- **Tensiones de antes de la expulsión:** las que se forman dentro del molde.
-- **La pared de `Membrane3D`:** necesita elementos de cuña.
-- **Un PVT de PEAD.**
+- Un solo módulo para el sólido, sin depender de la temperatura ni de la cristalinidad, y sin fluencia después de expulsar.
+- Una región fundida pegada a una piel sólida delgada se mueve sin rigidez: su desplazamiento no significa nada. Ocurre si la pieza no está
+  sujeta mientras solidifica. Hay que sujetarla con el molde (`record` incluye los nodos sujetos) o usar `X_solid`.
+- La recuperación de la orientación es un parámetro, no un modelo de la relajación tras expulsar.
+- El PEAD de `Source/data/materials/PEAD_soplado.json` es de valores típicos, no un grado medido.
 
 ## 10. Límites
 
@@ -338,7 +369,7 @@ hoop, axial = w.hoop_axial()                       # las tensiones residuales de
   que toca el molde; después, los cuellos junto a las mordazas saltan hacia fuera. `inflate_into` reduce el paso hasta `min_fraction` de `dV` y
   se detiene con un error. Se probó un camino viscoso en pseudotiempo, pero no llegaba a un equilibrio y se retiró. La ley viscoelástica
   (`ViscoelasticMembrane.blow`) da escala de tiempo al salto y sopla ese tubo entero.
-- S3 es de primer orden en el tiempo. No tiene cristalización ni calor latente (solo `T_noflow`), ni calentamiento viscoso; el molde está a
+- S3 es de primer orden en el tiempo. La cristalización de `WallThermal` (S6) no cambia la ley del fundido (solo `T_noflow` la congela), ni hay calentamiento viscoso; el molde está a
   temperatura fija (sin acoplar a `Mold.py`), y `TensionField` no está disponible con la ley viscoelástica.
 - Un estado de referencia plano (una lámina) no tiene rigidez transversal: hay que partir de un abombamiento pequeño (ver la prueba de la caja).
 - Sin inercia: el inflado es cuasi-estático (con la ley viscoelástica, la escala de tiempo es la del fundido).

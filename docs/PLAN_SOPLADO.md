@@ -123,12 +123,23 @@ S6, **en parte**, el 2026-11-25: `Source/Physics/WallWarpage.py` y `Test/test_wa
 (su forma en el molde, el espesor de cada nodo y su perfil de temperatura) pasa a un sólido delgado de hex27 en un cuarto con simetría; cada
 capa contrae de su temperatura a la ambiente y `Elasticity` da el alabeo y las tensiones residuales. Validado: la contracción uniforme sin
 tensión (exacta) y el cilindro largo con gradiente a través de la pared frente a la flexión impedida en las dos direcciones (tensiones a 1 %,
-radio medio a 0.8 %). **Pendiente de S6:**
-- La contracción por orientación (anisótropa, desde la conformación congelada del fundido) y la cristalinidad de cada capa (el PEAD contrae
-  mucho más al cristalizar que por dilatación térmica): hoy solo la contracción isótropa del PVT o de una ley dada.
-- Las tensiones que se forman dentro del molde antes de expulsar (la pared se supone libre de tensiones al salir).
-- La pared de `Membrane3D` (triángulos): necesita elementos de cuña (prisma de 18 nodos) en `Elasticity`.
-- Un PVT de PEAD; un ejemplo en el cuaderno.
+radio medio a 0.8 %).
+
+S6 completada el 2026-11-26 (`Test/test_wall_warpage.py`, 11 pruebas):
+- **Cristalización de la pared:** `WallThermal(kinetics=..., latent=...)` lleva Nakamura en cada celda y suelta el calor latente; exacta frente a
+  la ley isoterma y al balance de energía.
+- **Contracción por volumen con la cristalinidad** (`TaitPVT.specific_volume_crystallinity`) y **por orientación** (la conformación congelada,
+  una fracción `recovery` de su deformación elástica, anisótropa y sin cambio de volumen); exacta en una pared de orientación uniforme.
+- **Tensiones dentro del molde:** `WallWarpage.history` sigue las instantáneas del enfriamiento (`record` en el soplado, `cool_in_air` después)
+  con elasticidad incremental: cada capa nace sin tensión al solidificar, el molde sujeta la cara de los nodos pegados hasta la expulsión.
+  Validada frente a la pared delgada por capas en 1D (2.3 %, el resto del orden de h/R) y frente a la solución libre cuando todo es sólido.
+- **La pared de `Membrane3D`:** `WallWarpage3D`, cuñas de tri6 partidas en tres tet10 (sin tocar `Elasticity`); exacta en el octante de esfera
+  y en una lámina orientada, y igual al axisimétrico en el cilindro.
+- **PEAD de valores típicos:** `Source/data/materials/PEAD_soplado.json` (Tait, Nakamura–Hoffman–Lauritzen, calor latente), sin un grado
+  medido detrás. Ejemplo en la sección 10 del cuaderno.
+
+**Pendiente de S6:** el módulo del sólido con la temperatura y la cristalinidad, la fluencia después de expulsar, la recuperación de la
+orientación como modelo (hoy un parámetro a ajustar) y los datos de un PEAD medido.
 
 **Orden propuesto: S1 → S2 → S3 → S4 → S5 → S6.** S1 y S2 fijan la cinemática, la carga y el contacto con casos exactos antes de meter la reología,
 que es donde los errores dejan de tener referencia. S4 puede adelantarse si interesa antes la etapa de extrusión que la de inflado: no depende de S1–S3.

@@ -168,7 +168,10 @@ Toda física debe implementar `build_system`; la antigua ruta por elemento (JAX 
 - `WallWarpage.py` (`WallWarpage`, etapa S6): la pared de una membrana axisimétrica al expulsarla, como sólido delgado de hex27 (una caja de
   `generate3DMesh` cuyos nodos se mueven a la pared: el meridiano revuelto en un cuarto y empujado ±h/2 por su normal), con la contracción
   isótropa de cada capa desde su temperatura (columnas de `WallThermal`) a la ambiente (`Warpage.shrinkage_strain` o una función) como
-  deformación inicial de `Elasticity`; planos de simetría y un nodo fijo en z.
+  deformación inicial de `Elasticity`; planos de simetría y un nodo fijo en z. `history` sigue las instantáneas del enfriamiento (`record`,
+  `cool_in_air`) con elasticidad incremental: cada capa nace sin tensión al solidificar y el molde sujeta la cara de los nodos pegados hasta
+  la expulsión; la contracción usa la cristalinidad (`WallThermal(kinetics, latent)`) y la orientación congelada (`set_orientation`).
+  `WallWarpage3D`: la pared de una `Membrane3D` de tri6 en cuñas partidas en tres tet10; los modos rígidos libres, con multiplicadores.
 - `Parison.py` (`Parison`, etapa S4): el parison colgando del dado, lagrangiano a lo largo de su eje, una rebanada por paso con la sección
   tras el hinchamiento (`swell=(B_r, B_h)`) y el hueco programado `gap(t)`; cada rebanada soporta el peso de las anteriores y se estira en
   extensión uniaxial con la `ViscoelasticLaw` de la membrana (Newton vectorizado con JAX; vectores rellenados a potencias de 2 para no

@@ -1,0 +1,36 @@
+{
+ "name": "PEAD de soplado (valores típicos)",
+ "source": "Valores típicos de un PEAD de soplado (densidad 0.955 g/cm3, fusión hacia 128-130 °C), no un grado caracterizado. pvT: Tait de dos dominios construido para dar el volumen específico del fundido de un PE lineal (v = 1.1595 + 8.0e-4 T cm3/g a presión cero, la forma de las tablas pvT de Zoller), la densidad 0.955 a 25 °C, la transición a 128 °C con 0.2 K/MPa y compresibilidades del orden de las de las bases de inyección; b7 y b8 (la fusión gradual) y b9 son de forma. Cinética: Nakamura-Hoffman-Lauritzen con Tm0 = 418.7 K (Wunderlich), U* = 6270 J/mol (el valor universal de Hoffman), T_inf = Tg - 30 K con Tg = -80 °C, Kg = 2.4e5 K2 (orden del régimen III del PE) y (1/t_1/2)0 ajustado para una semivida isoterma de 30 s a 120 °C. latent: 293 J/g de un PE totalmente cristalino por una cristalinidad máxima de 0.7. Cp y k: del fundido. Sustituir por los datos medidos del grado antes de usarlo como dato de diseño.",
+ "properties": {
+  "rho": 758.0,
+  "Cp": 2300.0,
+  "k": 0.25,
+  "latent": 205000.0,
+  "T_noflow": 125.0
+ },
+ "pvt": {
+  "model": "TaitPVT",
+  "b1m": 0.0012619,
+  "b2m": 8e-07,
+  "b3m": 90000000.0,
+  "b4m": 0.0045,
+  "b1s": 0.00107287,
+  "b2s": 2.5e-07,
+  "b3s": 180000000.0,
+  "b4s": 0.0035,
+  "b5": 401.15,
+  "b6": 2e-07,
+  "b7": 5e-05,
+  "b8": 0.1,
+  "b9": 1e-08
+ },
+ "kinetics": {
+  "model": "NakamuraHoffman",
+  "ln_inv_t_half0": 24.5464,
+  "Kg": 240000.0,
+  "U_star": 6270.0,
+  "T_inf": 163.15,
+  "Tm0": 418.7,
+  "n": 3.0
+ }
+}
