@@ -65,7 +65,7 @@ Cuando la malla se degrada tanto que `MeshMotion` no la sigue (`MeshMotionError`
 - **`transfer(mesh, fields, new_mesh)`** interpola con las funciones de forma de la malla vieja los campos nodales `{nombre: (n_nodos, ...)}`. No conserva integrales (masa, cantidad de movimiento) elemento a elemento, y un tensor de conformación casi singular puede salir de las matrices definidas positivas.
 - **`scaled_jacobian(mesh)`** da el seno mínimo del ángulo en los vértices de cada elemento (1 para ángulos rectos; negativo si está invertido), la medida de cuándo remallar.
 
-**Marcha con remallado:** `march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None, scale=1.0, remesh_every=None, on_step=None, on_remesh=None)` (`Source/Physics/MovingFreeSurface.py`) avanza como `MovingFreeSurface.march` y, cuando `scaled_jacobian` baja de `quality_min` o cada `remesh_every` pasos, remalla, transfiere los campos y sigue. `build(mesh)` devuelve `(model, free)` configurados sobre la malla nueva (condiciones por nombre de grupo, solver, `MovingFreeSurface` con las mismas opciones), sin campos iniciales: se transfieren. Devuelve un resultado de `ale_march` por malla (`segments`), los tiempos de remallado, y el modelo y la superficie finales.
+**Marcha con remallado (2D y 3D):** `march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None, scale=1.0, remesh_every=None, on_step=None, on_remesh=None)` (`Source/Physics/MovingFreeSurface.py`) avanza como `MovingFreeSurface.march` y, cuando `scaled_jacobian` baja de `quality_min` o cada `remesh_every` pasos, remalla, transfiere los campos y sigue. `build(mesh)` devuelve `(model, free)` configurados sobre la malla nueva (condiciones por nombre de grupo, solver, `MovingFreeSurface` con las mismas opciones), sin campos iniciales: se transfieren. Devuelve un resultado de `ale_march` por malla (`segments`), los tiempos de remallado, y el modelo y la superficie finales. En un modelo 3D usa `remesh_3d` (la malla nueva es de tetraedros) y el jacobiano escalado de `Quality.py`, cuyo valor para un elemento regular es 0.707, así que `quality_min` es del orden de 0.1; `build(mesh)` debe poner las condiciones por nombre de grupo (`mesh.boundary_faces('nombre')`).
 
 **Validación** (`Test/test_remesh.py`, 7 tests, 1 min):
 
@@ -77,7 +77,7 @@ Cuando la malla se degrada tanto que `MeshMotion` no la sigue (`MeshMotionError`
 | Gota de Rayleigh con remallado cada 80 pasos (4 remallados, nodos 437 → 670) | ω = 2.4430 (2.4495 de Rayleigh; sin remallar, 2.4428); área conservada a 3e-5 |
 | Disparo por calidad | remalla solo cuando `scaled_jacobian` baja de `quality_min`, nunca con 0 |
 
-**Validación 3D** (`Test/test_remesh_3d.py`, 4 pruebas, ~20 s; referencias que no usan el remallado):
+**Validación 3D** (`Test/test_remesh_3d.py`, 5 pruebas, ~2 min; referencias que no usan el remallado):
 
 | Caso | Resultado |
 |---|---|
@@ -85,6 +85,7 @@ Cuando la malla se degrada tanto que `MeshMotion` no la sigue (`MeshMotionError`
 | Campo lineal transferido (tet4 y tet10) | exacto a 1e-15 |
 | Campo cuadrático | exacto en tet10 recto (3e-15); en tet4 error 4.5e-2 → 1.2e-2 al partir h (razón 3.8, orden 2) |
 | Cilindro R 0.5, L 2, estirado por diag(1.3, 0.8, 1.1) y con el interior sacudido (35 de 1096 tetraedros invertidos) | volumen exacto 1.79699; caras viejas −1.97 %; remallado −4.9 % (695 elementos), con `scale=0.5` −2.7 %: lo que pierden las facetas, orden h²; el volumen del contorno nuevo coincide con el de los tetraedros a 1e-6; mismos grupos y región; jacobiano escalado mín. 0.11 |
+| Onda estacionaria en un tanque 3D (hex27, amplitud 0.02, 30 pasos con un remallado a t = 0.3 que pasa a tet10) frente a la misma marcha sin remallar | elevación en la esquina +0.00655 frente a +0.00721 (3 % de la amplitud); salto de volumen 4e-6; jacobiano escalado mín. 0.137 |
 | Tet10 (`order=2`), `scale=2`, contorno con una cara sin grupo | tet10 con caras tri6; `scale=2` da menos de la mitad de elementos; la cara sin grupo da `ValueError` |
 
 **Límites.**
@@ -108,6 +109,6 @@ Con el calor y el viscoelástico, `Test/test_ale.py` (9): invariancia de Galileo
 
 - **Movimientos grandes.** Con `steps = 1` es la solución lineal sobre la malla inicial; para movimientos grandes use `steps='auto'`. Hay movimientos (un giro de 140° de un borde) que ninguna partición sostiene: es el límite de la topología fija.
 - **Calidad.** `quality()` mide cuánto cambió el volumen de cada elemento (razón del jacobiano), no su forma: una cizalla afín la deja en 1 y cierra los ángulos. `shape_quality()` (`Source/Pre_processing/Quality.py`, también como `MeshMotion.shape_quality`) da, por elemento y en 2D y 3D con cualquier elemento, el **jacobiano escalado** (el menor sobre los vértices de $\det(e_1, \dots, e_d)/\prod|e_i|$ con las aristas que salen del vértice: el seno del ángulo en 2D, 0.707 en un tetraedro regular, negativo si está invertido) y la **razón de aspecto** (arista más larga sobre la más corta). Contra la geometría elemental (cubo 1, tetraedro regular $\sqrt{1/2}$, hexaedro cizallado $\sin\theta$, caja 1×2×4 de razón 4) y contra `Remesh.scaled_jacobian` en 2D a 1e-13; con una cizalla $x \to x + 8y$, `quality()` da 1.000 y el jacobiano escalado 0.124. El suavizado sigue sin mirar la forma.
-- **Remallado 3D** (`remesh_3d`, sección 5): se reconstruye la geometría desde la superficie deformada, se malla con gmsh y se transfieren los campos con `locate` y `transfer`. `FreeSurface3D` no lo llama todavía por sí solo: cuando `MeshMotionError` o `shape_quality` lo piden, se remalla y se transfiere a mano (no hay un `march_remeshing` 3D).
+- **Remallado 3D** (`remesh_3d`, sección 5): se reconstruye la geometría desde la superficie deformada, se malla con gmsh y se transfieren los campos con `locate` y `transfer`. `march_remeshing` lo usa en 3D con `MovingFreeSurface`; `FreeSurface3D` (superficie libre estacionaria) no remalla.
 - **Matrices de elemento densas.** El ensamblado del pseudo-sólido se hace por bloques de 2000 elementos (`_stiffness(coords, chunk=2000)`): la matriz es la misma (1e-12) y el pico de memoria baja de 204 a 59 MB (elástico) y de 152 a 35 MB (Laplace) en un hex27 de 512 elementos, y sigue al tamaño del bloque en vez de al de la malla. Queda la factorización de la matriz global, que en 3D crece con el llenado.
 - **No mueve superficies en el espacio** (mallas de lámina): da error, por decisión; una lámina no tiene interior que seguir al borde.

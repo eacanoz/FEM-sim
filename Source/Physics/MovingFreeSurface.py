@@ -151,7 +151,8 @@ def set_state(model, fields):
 
 def march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None, scale=1.0, remesh_every=None, on_step=None, on_remesh=None):
 
-    """MovingFreeSurface.march with remeshing (Source/Pre_processing/Remesh.py): when the smallest sin of the corner angles of the elements
+    """MovingFreeSurface.march with remeshing (Source/Pre_processing/Remesh.py; remesh_2d, or remesh_3d for a 3D model: tetrahedra, the scaled Jacobian of
+    Quality.py, whose regular element is 0.707, so quality_min ~ 0.1 there): when the smallest sin of the corner angles of the elements
     (scaled_jacobian) falls below quality_min, or every `remesh_every` steps, or when the mesh cannot follow the motion (MeshMotionError), the domain is meshed again from its current boundary (same named groups,
     the size of the old mesh around each point unless `size`, times `scale`), the fields are interpolated to the new nodes, and the march goes on.
 
@@ -161,7 +162,7 @@ def march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None,
 
     Returns {'segments': one result of ale_march per mesh (with 't0', 'mesh' and 'volumes'), 'remesh_times', 'model', 'free'}."""
 
-    from Source.Pre_processing.Remesh import remesh_2d, locate, transfer, scaled_jacobian
+    from Source.Pre_processing.Remesh import remesh_2d, remesh_3d, locate, transfer, scaled_jacobian
 
     segments, remesh_times = [], []
     done, t0 = 0, 0.0
@@ -190,8 +191,9 @@ def march_remeshing(build, model, free, dt, n_steps, quality_min=0.3, size=None,
 
         old = model.mesh
         fields = {name: np.array(v) for name, v in model.layout.split(np.array(model._state())).items()}
-        new = remesh_2d(old, size=size, scale=scale)
-        located = locate(old, np.array(new.coords[:, :2]))
+        dim = model._PD
+        new = (remesh_3d if dim == 3 else remesh_2d)(old, size=size, scale=scale)
+        located = locate(old, np.array(new.coords[:, :dim]))
         moved = transfer(old, fields, new, located)
         model, free = build(new)
         set_state(model, moved)

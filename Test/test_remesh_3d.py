@@ -20,6 +20,10 @@ from Source.Pre_processing.Mesh import Mesh
 from Source.Pre_processing.Quality import shape_quality
 from Source.Pre_processing.Remesh import remesh_3d, locate, transfer, scaled_jacobian, element_sizes
 from Source.enums import ElementType
+from Source.logger_config import sim_logger
+
+import logging
+sim_logger.setLevel(logging.WARNING)
 
 F = np.array([[1.5, 0.8, 0.0], [0.0, 0.7, 0.3], [0.2, 0.0, 1.2]])            # affine image of the unit cube
 NAMES = ("xmin", "xmax", "ymin", "ymax", "zmin", "zmax")
@@ -218,10 +222,83 @@ def test_quadratic_remesh_and_the_triggers():
         pass
 
 
+LY = 0.3
+
+
+def tank(n=4):
+
+    """The half of a tank [0, 1] x [0, LY] x [0, 1] of hexahedra (hex27) with a named group on every face (symmetry planes, bottom and top = surface)."""
+
+    mesh = Mesh()
+    mesh.generate3DMesh((1.0, LY, 1.0), (n, 2, n), ElementType.hexahedron, order=2)
+    for name, (axis, value) in {'xmin': (0, 0.0), 'xmax': (0, 1.0), 'ymin': (1, 0.0), 'ymax': (1, LY), 'bottom': (2, 0.0), 'top': (2, 1.0)}.items():
+        mesh.groups[name] = mesh.boundary_faces(lambda *p, axis=axis, value=value: abs(p[axis] - value) < 1e-9)
+    return mesh
+
+
+def tank_builder(amplitude=None):
+
+    """build(mesh) -> (model, free) of a standing gravity-capillary wave in the 3D tank (symmetry on the sides and the bottom, free surface on top)."""
+
+    from Source.core import Model
+    from Source.Material import material
+    from Source.Physics.FluidFlow import ff
+    from Source.Physics.MovingFreeSurface import MovingFreeSurface
+    from Source.enums import StudyType, ProblemType, SolverType, DirectSolvers
+
+    def build(mesh):
+        model = Model(name='wave3d', dim=3, mesh=mesh, mat=material('X', miu=0.01, rho=1.0), psc=ff)
+        flow = model.physics
+        top = mesh.boundary_faces('top')
+        flow.addBC_FreeSurfaceEdges(top, 0.05)
+        for name in ('xmin', 'xmax', 'ymin', 'ymax', 'bottom'):
+            flow.addBC_SymmetryEdges(mesh.boundary_faces(name))
+        flow.setInertia(True)
+        flow.setGravity((0.0, 0.0, -1.0))
+        model.solverConfiguration(Study=StudyType.transient, Type=ProblemType.nonlinear, Method=SolverType.direct, Solver=DirectSolvers.PARDISO)
+        free = MovingFreeSurface(model, top, planes=[(0, 0.0), (0, 1.0), (1, 0.0), (1, LY), (2, 0.0)])
+        if amplitude:
+            model.moveNodes(free.motion.move(free.nodes, amplitude * np.cos(np.pi * free.motion.reference[free.nodes, 0]), components=2))
+        return model, free
+
+    return build
+
+
+def test_march_remeshing_3d_follows_the_run_without_remeshing():
+
+    """A standing wave in a 3D tank (hex27, amplitude 0.02) marched 30 steps with a remesh every 15 (one remesh, hex27 -> tet10, at t = 0.3) against the
+    same run without remeshing: the elevation at the corner x = y = 0 (it goes from 0.02 to about -0.01) agrees within 10 % of the amplitude, the
+    volume does not jump at the remesh, and the mesh after it is made of tetrahedra with valid quality."""
+
+    from Source.Physics.MovingFreeSurface import march_remeshing
+    amplitude, dt, steps = 0.02, 0.02, 30
+    build = tank_builder(amplitude)
+
+    def corner(mesh_coords, nodes):
+        c = mesh_coords[nodes]
+        return float(c[np.argmin(c[:, 0] ** 2 + c[:, 1] ** 2), 2]) - 1.0
+
+    model, free = build(tank())
+    plain = free.march(dt, steps)
+    eta_plain = corner(plain['coords'][-1], free.nodes)
+    model, free = build(tank())
+    run = march_remeshing(lambda mesh: tank_builder()(mesh), model, free, dt, steps, quality_min=-1.0, remesh_every=15)
+    final = run['model'].mesh
+    eta = corner(np.array(final.coords), run['free'].nodes)
+    jump = abs(run['segments'][0]['volumes'][-1][1] - run['segments'][1]['volumes'][0][1])
+    q = shape_quality(final)['scaled_jacobian'].min()
+    print(f"   remallado en t = {run['remesh_times']}: {[s['mesh'].element_type for s in run['segments']]}; elevacion en la esquina {eta:+.5f} "
+          f"(sin remallar {eta_plain:+.5f}); salto de volumen {jump:.1e}; calidad min {q:.3f}")
+    assert len(run['remesh_times']) >= 1 and final.element_type == 'tet10'
+    assert abs(eta - eta_plain) < 0.1 * amplitude and abs(eta_plain) > 0.2 * amplitude
+    assert jump < 1e-3 * LY and q > 0.05
+
+
 if __name__ == "__main__":
     tests = [test_cube_with_inverted_elements_is_remeshed_with_volume_areas_and_quality,
              test_linear_field_is_transferred_exactly_and_quadratic_with_the_order_of_the_element,
-             test_cylinder_stretched_with_inverted_elements_conserves_the_volume_to_the_surface_tolerance, test_quadratic_remesh_and_the_triggers]
+             test_cylinder_stretched_with_inverted_elements_conserves_the_volume_to_the_surface_tolerance, test_quadratic_remesh_and_the_triggers,
+             test_march_remeshing_3d_follows_the_run_without_remeshing]
     failed = 0
     for t in tests:
         try:

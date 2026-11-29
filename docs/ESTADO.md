@@ -529,7 +529,7 @@ Lo que sigue pendiente:
 - **Remallado 3D (`remesh_3d` en `Source/Pre_processing/Remesh.py`, `Test/test_remesh_3d.py`):** desde las caras de contorno deformadas (superficies discretas de gmsh por grupo,
   reparametrizadas) se rellena el volumen con tetraedros (tet4/tet10) conservando los nombres de los grupos y la región; `locate`/`transfer` generalizados a 3D. Cubo con 374
   de 512 hexaedros invertidos: volumen y áreas de cara exactos (1e-9), campo lineal exacto, cuadrático exacto en tet10 y de orden 2 en tet4. En una pared curva el volumen
-  pierde lo que pierden las facetas (cilindro: −4.9 %, −2.7 % con `scale=0.5`). Sin `march_remeshing` 3D ni varias regiones.
+  pierde lo que pierden las facetas (cilindro: −4.9 %, −2.7 % con `scale=0.5`). `march_remeshing` lo usa en 3D (onda estacionaria en un tanque con un remallado hex27 → tet10: elevación a 3 % de la amplitud de la corrida sin remallar). Sin varias regiones.
 - **Conjunto de nivel conservativo (`Source/Physics/LevelSet.py`, etapa M1 de `docs/PLAN_MULTIFASE.md`):** `phi` en [0, 1] transportado con Crank–Nicolson y SUPG y
   reinicializado con la ecuación conservativa de Olsson y Kreiss (conserva la integral de `phi` a 1e-15); normal, curvatura, `delta`, longitud de interfaz y espesor.
   Disco ranurado de Zalesak, una vuelta: error L1 sobre el área del disco 0.177 (32²) y 0.140 (48²) en cuadriláteros, 0.157 en triángulos (40²); área a 0.3 %;
