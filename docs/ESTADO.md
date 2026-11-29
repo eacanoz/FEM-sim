@@ -242,7 +242,7 @@ Bloque 5 del plan de limitaciones (2026-11-29): transporte turbulento de calor y
 
 Bloque 6 del plan de limitaciones (2026-11-29): entrada con valores explícitos de `b` (`addBC_InflowEdges(values=...)`): un fundido que entra en reposo desarrolla su tensión como el arranque de cortadura simple (τ_xy y N₁ a segundo orden, 7.4 %, 1.9 % y 0.43 % en τ_xy); informe del efecto de la difusión (`ve.diffusionEffect`, igual que dos modelos por separado); aviso de Giesekus fuera de 0 ≤ α ≤ 1/2 y de PTT con ε < 0: `Test/test_viscoelastic_limits.py` (4 pruebas). La validación frente a Alves 2003 y el hinchamiento viscoelástico con superficie libre ya estaban hechos.
 
-Bloque 7 del plan de limitaciones (2026-11-29): la "fuga" de memoria de `FreeSurface3D` eran ciclos de referencias sistema ↔ términos que retenían matrices grandes hasta que llegaba el recolector (+210 MB por iteración con 15 mil incógnitas, +1.5 GB con 90 mil); `Model._discard_system` los libera al instante y la memoria queda plana (603 MB en 10 iteraciones). Reintento de las superficies libres con relajación a la mitad (hinchamiento igual al de la corrida sin fallos a 2e-5). Calidad de forma de los elementos (`Source/Pre_processing/Quality.py`: jacobiano escalado y razón de aspecto en 2D y 3D) y ensamblado del pseudo-sólido por bloques (pico de 204 a 59 MB): `Test/test_mesh_quality.py` (6 pruebas) y `Test/test_free_surface_limits.py` (3 pruebas). Pendiente: remallado 3D.
+Bloque 7 del plan de limitaciones (2026-11-29): la "fuga" de memoria de `FreeSurface3D` eran ciclos de referencias sistema ↔ términos que retenían matrices grandes hasta que llegaba el recolector (+210 MB por iteración con 15 mil incógnitas, +1.5 GB con 90 mil); `Model._discard_system` los libera al instante y la memoria queda plana (603 MB en 10 iteraciones). Reintento de las superficies libres con relajación a la mitad (hinchamiento igual al de la corrida sin fallos a 2e-5). Calidad de forma de los elementos (`Source/Pre_processing/Quality.py`: jacobiano escalado y razón de aspecto en 2D y 3D) y ensamblado del pseudo-sólido por bloques (pico de 204 a 59 MB): `Test/test_mesh_quality.py` (6 pruebas) y `Test/test_free_surface_limits.py` (3 pruebas). Remallado 3D hecho después (ver abajo).
 
 Lo que sigue pendiente:
 - `Mesh.setElementShapeFunction` solo registra el tipo de función de forma (se mantiene por compatibilidad con los ejemplos).
@@ -525,7 +525,11 @@ Lo que sigue pendiente:
   y la extensión de un hemisferio hasta el casquete de 60° a 0.1 %. Sin ángulo dinámico ni histéresis, sin 3D; nodos solo por la normal.
 - **Remallado 2D y transferencia de campos (`Source/Pre_processing/Remesh.py`, `march_remeshing`):** malla nueva desde el contorno actual por los grupos con nombre,
   interpolación de los campos, disparo por calidad (`scaled_jacobian`) o cada N pasos. Gota de Rayleigh con 4 remallados: 2.4430 frente a 2.4495 (0.27 %), área a 3e-5.
-  Sin 3D, sin transferencia conservativa.
+  Sin transferencia conservativa.
+- **Remallado 3D (`remesh_3d` en `Source/Pre_processing/Remesh.py`, `Test/test_remesh_3d.py`):** desde las caras de contorno deformadas (superficies discretas de gmsh por grupo,
+  reparametrizadas) se rellena el volumen con tetraedros (tet4/tet10) conservando los nombres de los grupos y la región; `locate`/`transfer` generalizados a 3D. Cubo con 374
+  de 512 hexaedros invertidos: volumen y áreas de cara exactos (1e-9), campo lineal exacto, cuadrático exacto en tet10 y de orden 2 en tet4. En una pared curva el volumen
+  pierde lo que pierden las facetas (cilindro: −4.9 %, −2.7 % con `scale=0.5`). Sin `march_remeshing` 3D ni varias regiones.
 - **Conjunto de nivel conservativo (`Source/Physics/LevelSet.py`, etapa M1 de `docs/PLAN_MULTIFASE.md`):** `phi` en [0, 1] transportado con Crank–Nicolson y SUPG y
   reinicializado con la ecuación conservativa de Olsson y Kreiss (conserva la integral de `phi` a 1e-15); normal, curvatura, `delta`, longitud de interfaz y espesor.
   Disco ranurado de Zalesak, una vuelta: error L1 sobre el área del disco 0.177 (32²) y 0.140 (48²) en cuadriláteros, 0.157 en triángulos (40²); área a 0.3 %;

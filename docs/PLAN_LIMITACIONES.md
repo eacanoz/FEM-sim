@@ -128,7 +128,6 @@ Hecho cuando: contracción 4:1 de Alves con las longitudes de remolino dentro de
 
 | Punto | Clase | Acción |
 |---|---|---|
-| Remallado solo en 2D | hueco | remallado 3D con gmsh (ya importa CAD) |
 | Calidad como razón del jacobiano (no mide forma) | hueco | añadir ángulo mínimo / razón de aspecto |
 | Matrices de elemento densas `nel × 81 × 81` en hex27 | hueco | ensamblado por bloques |
 | No mueve superficies en el espacio (láminas) | límite | documentar |
@@ -136,9 +135,9 @@ Hecho cuando: contracción 4:1 de Alves con las longitudes de remolino dentro de
 | `FreeSurface` sin reintento ante fallo, sin criterio de relajación | hueco | reintento automático con relajación menor |
 | `FreeSurface3D`: sección estrellada; superficie libre total; fuga de memoria (31 GB en 27 iteraciones) | error | **la fuga primero**: perfilar las cachés de `moveNodes` |
 
-Hecho cuando: la fuga de memoria tiene causa y arreglo, y la malla móvil puede remallar en 3D.
+Hecho cuando: la fuga de memoria tiene causa y arreglo, y la malla móvil puede remallar en 3D (hecho: `remesh_3d`).
 
-**Estado: hecho en parte el 2026-11-29.** Hecho: la fuga de `FreeSurface3D` tiene causa (ciclos de referencias sistema ↔ términos que retienen matrices grandes hasta que llega el recolector; no eran las cachés de `moveNodes`) y arreglo (`Model._discard_system`: +210 MB por iteración a memoria plana); reintento automático con relajación menor en las tres superficies libres; calidad de forma (jacobiano escalado y razón de aspecto, 2D y 3D); ensamblado del pseudo-sólido por bloques (204 a 59 MB); documentado cuál superficie libre usar (`FreeSurface` o `MovingFreeSurface`) y que no se mueven superficies en el espacio. Pendiente: remallado 3D (reconstruir la geometría desde la superficie deformada, mallar con gmsh y transferir campos) y en `FreeSurface3D` la sección estrellada y la superficie libre total.
+**Estado: hecho en parte el 2026-11-29.** Hecho: la fuga de `FreeSurface3D` tiene causa (ciclos de referencias sistema ↔ términos que retienen matrices grandes hasta que llega el recolector; no eran las cachés de `moveNodes`) y arreglo (`Model._discard_system`: +210 MB por iteración a memoria plana); reintento automático con relajación menor en las tres superficies libres; calidad de forma (jacobiano escalado y razón de aspecto, 2D y 3D); ensamblado del pseudo-sólido por bloques (204 a 59 MB); documentado cuál superficie libre usar (`FreeSurface` o `MovingFreeSurface`) y que no se mueven superficies en el espacio. Remallado 3D hecho (`remesh_3d` con `locate`/`transfer` en 3D, `Test/test_remesh_3d.py`; ver `docs/fisicas/malla_movil.md`, sección 5). Pendiente en `FreeSurface3D`: la sección estrellada y la superficie libre total.
 
 ## Bloque 8. Llenado Hele-Shaw, inyección y empaque
 
