@@ -543,7 +543,7 @@ class ve(physics):
                 model.physics.var[name].updateField(values)
             model.sol.clear()
             model.sol.update(saved_sol)
-            model._system_cache = None
+            model._discard_system()
 
         relative = None if without is None else float(np.max(np.abs(with_c - without)) / max(np.max(np.abs(without)), 1e-300))
 

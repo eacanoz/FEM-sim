@@ -121,12 +121,12 @@ El flag `-u` sirve para ver el avance de cada iteración. No se han ejecutado en
 
 ## 7. Limitaciones
 
-- **Sin tensión superficial ni gravedad.** Un extrudado en el que estos efectos importan no se describe bien.
+- **Sin tensión superficial ni gravedad.** `FreeSurface` es el método estacionario de Tanner: sirve para hinchamiento de extrudados donde estos efectos son pequeños. Cuando importan (una gota, una onda, un frente con tensión superficial) use `MovingFreeSurface` (sección 9), que los tiene, es transitorio y valida contra Rayleigh y la onda gravedad–capilar.
 - **Superficie inicialmente recta.** Debe empezar en $s = s_0$ a la altura $t = H$, con todos sus nodos sobre esa recta. El constructor lo comprueba.
 - **Malla que se mueve.** Solo se mueven los nodos aguas abajo del borde, en proporción a $h$. Con un hinchamiento grande la malla se deforma, y el método está pensado para hinchamientos moderados.
 - **Coste.** Cada iteración resuelve el flujo completo y vuelve a construir la discretización. Para mallas finas o modelos no lineales, `history` permite ver cuánto tarda cada iteración.
-- **Relajación.** Con `relaxation` menor que 1 cada paso de la superficie es más corto. No hay criterio automático para elegirla: el ejemplo y los tests usan 1.
-- **Sin reintento ante fallo del flujo.** Si el flujo no converge en una iteración, `solve` devuelve `False` y avisa en el registro. No reintenta con otros parámetros.
+- **Relajación.** Con `relaxation` menor que 1 cada paso de la superficie es más corto. Se parte de 1 y, si el flujo no converge sobre la superficie nueva, `solve` se repite (ver el reintento abajo).
+- **Reintento ante fallo del flujo.** `solve(..., retries=3)` (también en `AnnularFreeSurface` y `FreeSurface3D`): si el flujo no converge sobre la superficie nueva, vuelven la superficie y los campos de la iteración anterior y se repite ese paso con la relajación a la mitad, hasta `retries` veces; `relaxation` queda con el valor menor para las llamadas siguientes. Un fallo con la relajación ya reducida pasa a ser definitivo (`False`), y un fallo en la primera resolución no tiene a qué volver. Probado inyectando fallos: el hinchamiento es el de la corrida sin fallos a 2e-5 (1.200918 en las dos), con 12 iteraciones frente a 11.
 - **`FreeSurface` es 2D.** `along` admite plano ($x$) o axisimétrico ($z$). Para dados de sección cualquiera en 3D, ver la sección 8.
 
 ## 8. Superficie libre en 3D (`FreeSurface3D`)
@@ -167,7 +167,7 @@ print(surface.swell(), surface.extents())     # razón de áreas y razón de ext
 
 El 3D reproduce la subida con Wi del axisimétrico. Queda entre 0.015 y 0.019 por encima del 2D fino, casi el exceso que ya tiene en el caso newtoniano (1.144 frente a 1.127), así que parece error de malla gruesa. Respecto de Wi = 0.01 sube +0.010 y +0.046 (3D) frente a +0.004 y +0.042 (2D fino): coinciden a Wi = 0.5; a 0.25 la diferencia es de 0.006 y no sé si es ruido de malla. El 2D tampoco está convergido (baja unas 0.004 al refinar). Solo hasta Wi = 0.5, sin referencia de la literatura.
 
-**Memoria:** un proceso acumula memoria con las iteraciones de la superficie (unas 27 iteraciones de 90 k incógnitas agotaron 31 GB; la causa no está identificada, se sospecha de las cachés de `moveNodes`). `die_swell_3d_ve.py` permite repartir el barrido en procesos: `--save-dir` guarda la malla y los campos de cada Wi convergido y `--load` continúa desde uno. Un arranque directo en Wi = 0.5 no converge (residuo no finito): hay que continuar desde Wi menores. Coste: 16 min a Wi = 0.01, 21 min a 0.25 y 36 min a 0.5.
+**Memoria (resuelta):** un proceso acumulaba memoria con las iteraciones de la superficie (unas 27 iteraciones de 90 k incógnitas agotaron 31 GB). La causa no era una fuga de objetos vivos sino un **ciclo de referencias**: los términos de un `System` guardan el sistema y el sistema sus términos, y las matrices grandes que cuelgan de los términos (la base de la ley de las 6 componentes de la conformación 3D, ~840 kB por elemento) esperaban al recolector cíclico de Python, que llega tarde a los objetos antiguos. Medido sin `gc.collect()`: +210 MB por iteración con 15 mil incógnitas y +1.5 GB con 90 mil, con una recuperación de 1 GB a la iteración 9; con la corrección, 603 MB planos en 10 iteraciones. `Model._discard_system` recoge al instante un sistema descartado de más de `model.collect_above_dofs` incógnitas (10 000 por defecto; un `gc.collect()` cuesta unos 44 ms). La prueba lo comprueba con `weakref` y el recolector desactivado. `die_swell_3d_ve.py` permite repartir el barrido en procesos: `--save-dir` guarda la malla y los campos de cada Wi convergido y `--load` continúa desde uno. Un arranque directo en Wi = 0.5 no converge (residuo no finito): hay que continuar desde Wi menores. Coste: 16 min a Wi = 0.01, 21 min a 0.25 y 36 min a 0.5.
 
 **Limitaciones de 3D:**
 

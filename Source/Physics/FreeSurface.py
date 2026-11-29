@@ -21,6 +21,18 @@ from Source.Simulation.MeshMotion import MeshMotion
 from Source.logger_config import sim_logger
 
 
+def save_fields(model):
+
+    """A copy of the nodal values of every field of the model, to come back to them (restore_fields)."""
+
+    return {name: np.array(field.values, dtype=float) for name, field in model.physics.var.items()}
+
+
+def restore_fields(model, saved):
+    for name, values in saved.items():
+        model.physics.var[name].updateField(values)
+
+
 class FreeSurface:
 
     def __init__(self, model, edges, lip, along=0, relaxation=1.0, motion=None, motion_steps=1):
@@ -103,21 +115,37 @@ class FreeSurface:
         xy[self.nodes, self.across] = new                         # exactly, also where interp would round
         self.model.moveNodes(xy)
 
-    def solve(self, max_iterations=50, tol=1e-6, progress=True):
+    def solve(self, max_iterations=50, tol=1e-6, progress=True, retries=3):
 
         """Iterates until the largest change of h is below tol * H. Returns True if it converged; self.history keeps, for each
-        iteration, (change of h / H, swell, largest |u . n| / |u|, nonlinear iterations of the flow, seconds)."""
+        iteration, (change of h / H, swell, largest |u . n| / |u|, nonlinear iterations of the flow, seconds).
+
+        retries: if the flow does not converge on the new surface, the surface and the fields of the previous iteration come back and its step is
+        taken again with the relaxation halved, up to `retries` times (self.relaxation keeps the smaller value, which the next solve starts from);
+        with 0, or if it fails in the first iteration, solve returns False as before."""
 
         start = time.perf_counter()
+        last = None                                              # the state before the last move, to come back to
         for k in range(1, max_iterations + 1):
             t = time.perf_counter()
             self.model.solve()
             if getattr(self.model, 'nonlinear_converged', True) is False:
+                if retries > 0 and last is not None:
+                    coords, fields, h_before, new_before = last
+                    self.relaxation *= 0.5
+                    retries -= 1
+                    sim_logger.warning(f"Superficie libre: el flujo no converge en la iteracion {k}; se repite el paso anterior con relajacion "
+                                       f"{self.relaxation:g}.")
+                    self.model.moveNodes(coords)
+                    restore_fields(self.model, fields)
+                    self.move(h_before + self.relaxation * (new_before - h_before))
+                    continue
                 sim_logger.warning(f"Superficie libre: el flujo no converge en la iteracion {k}.")
                 return False
             new, flux = self.streamline()
             _, h = self.height()
             change = float(np.max(np.abs(new - h))) / abs(self.H)
+            last = (self._xy(), save_fields(self.model), h.copy(), new.copy())
             self.move(h + self.relaxation * (new - h))
             self.history.append((change, self.swell(), flux, getattr(self.model, 'newton_iterations', None) or 0,
                                  time.perf_counter() - t))
@@ -206,23 +234,36 @@ class AnnularFreeSurface:
         xy[self.outer, 0] = new_out
         self.model.moveNodes(xy)
 
-    def solve(self, max_iterations=50, tol=1e-6, progress=True):
+    def solve(self, max_iterations=50, tol=1e-6, progress=True, retries=3):
 
         """Iterates until the largest change of the radii is below tol times the gap. Returns True if it converged; self.history keeps, per
-        iteration, (change / gap, thickness swell, largest |u . n| / |u| on the two surfaces, seconds)."""
+        iteration, (change / gap, thickness swell, largest |u . n| / |u| on the two surfaces, seconds). retries: as in FreeSurface.solve."""
 
         start = time.perf_counter()
         gap = self.Ro - self.Ri
+        last = None
         for k in range(1, max_iterations + 1):
             t = time.perf_counter()
             self.model.solve()
             if getattr(self.model, 'nonlinear_converged', True) is False:
+                if retries > 0 and last is not None:
+                    coords, fields, (r_in0, r_out0), (new_in0, new_out0) = last
+                    self.relaxation *= 0.5
+                    retries -= 1
+                    sim_logger.warning(f"Superficie libre anular: el flujo no converge en la iteracion {k}; se repite el paso anterior con "
+                                       f"relajacion {self.relaxation:g}.")
+                    self.model.moveNodes(coords)
+                    restore_fields(self.model, fields)
+                    w = self.relaxation
+                    self.move(r_in0 + w * (new_in0 - r_in0), r_out0 + w * (new_out0 - r_out0))
+                    continue
                 sim_logger.warning(f"Superficie libre anular: el flujo no converge en la iteracion {k}.")
                 return False
             new_in, f_in = self._streamline(self.inner, self.Ri)
             new_out, f_out = self._streamline(self.outer, self.Ro)
             _, r_in, _, r_out = self.radii()
             change = max(np.max(np.abs(new_in - r_in)), np.max(np.abs(new_out - r_out))) / gap
+            last = (self._xy(), save_fields(self.model), (r_in.copy(), r_out.copy()), (new_in.copy(), new_out.copy()))
             w = self.relaxation
             self.move(r_in + w * (new_in - r_in), r_out + w * (new_out - r_out))
             self.history.append((change, self.swell()[0], max(f_in, f_out), time.perf_counter() - t))

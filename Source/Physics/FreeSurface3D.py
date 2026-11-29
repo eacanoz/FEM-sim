@@ -231,22 +231,37 @@ class FreeSurface3D:
         xyz[self._inner[:, None], np.array(self.cross)[None, :]] += self._factor[:, None] * shift
         self.model.moveNodes(xyz)
 
-    def solve(self, max_iterations=50, tol=1e-6, progress=True):
+    def solve(self, max_iterations=50, tol=1e-6, progress=True, retries=3):
 
         """Iterates until the largest change of the surface is below tol * H (H: the largest radius of the section). Returns True if it
         converged; self.history keeps, for each iteration, (change of the surface / H, swell of the area, largest |u . n| / |u|, nonlinear
-        iterations of the flow, seconds)."""
+        iterations of the flow, seconds). retries: if the flow does not converge on the new surface, the previous surface and fields come back and
+        its step is taken again with the relaxation halved, up to `retries` times (see FreeSurface.solve)."""
+
+        from Source.Physics.FreeSurface import save_fields, restore_fields
 
         start = time.perf_counter()
+        last = None
         for k in range(1, max_iterations + 1):
             t = time.perf_counter()
             self.model.solve()
             if getattr(self.model, 'nonlinear_converged', True) is False:
+                if retries > 0 and last is not None:
+                    coords, fields, before, target = last
+                    self.relaxation *= 0.5
+                    retries -= 1
+                    sim_logger.warning(f"Superficie libre 3D: el flujo no converge en la iteracion {k}; se repite el paso anterior con "
+                                       f"relajacion {self.relaxation:g}.")
+                    self.model.moveNodes(coords)
+                    restore_fields(self.model, fields)
+                    self.move([c + self.relaxation * (n - c) for n, c in zip(target, before)])
+                    continue
                 sim_logger.warning(f"Superficie libre 3D: el flujo no converge en la iteracion {k}.")
                 return False
             new, flux = self.streamline()
             current = self.displacement()
             change = max(float(np.max(np.linalg.norm(n - c, axis=1))) for n, c in zip(new, current)) / self.H
+            last = (self._xyz().copy(), save_fields(self.model), [c.copy() for c in current], [n.copy() for n in new])
             self.move([c + self.relaxation * (n - c) for n, c in zip(new, current)])
             self.history.append((change, self.swell(), flux, getattr(self.model, 'newton_iterations', None) or 0,
                                  time.perf_counter() - t))

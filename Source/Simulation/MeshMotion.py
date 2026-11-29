@@ -124,23 +124,41 @@ class MeshMotion:
 
     # ----- assembly -----
 
-    def _stiffness(self, coords):
+    def _stiffness(self, coords, chunk=2000):
 
-        B, w, _ = self._geometry(coords)
-        factor = self._element_factor(w)
-        nel, nne = self.conn.shape
+        """Global stiffness of the pseudo-solid (or of the Laplace operator) on the configuration coords, assembled `chunk` elements at a time: the
+        element matrices are dense, nne * dim squared (81 x 81 in a hex27, 52 kB each), so all of them at once take gigabytes in a large 3D mesh."""
+
+        K = None
+        factor = self._factor_of_elements(coords)
+
+        for first in range(0, len(self.conn), chunk):
+            Kc = self._stiffness_block(coords, slice(first, first + chunk), factor)
+            K = Kc if K is None else K + Kc
+
+        return K
+
+    def _stiffness_block(self, coords, block, factor):
+
+        conn = self.conn[block]
+        x = coords[conn]
+        J = np.einsum('eka,gkb->egab', x, self._dN)
+        detJ = np.linalg.det(J)
+        invJ = np.linalg.inv(np.where(np.abs(detJ)[..., None, None] > 1e-300, J, np.eye(self.dim)))
+        B = np.einsum('gkb,egba->egka', self._dN, invJ)
+        w = np.abs(detJ) * self._weights
+        factor = factor[block]
+        nel, nne = conn.shape
         dim = self.dim
 
         if self.method == 'laplace':
             Ke = np.einsum('egka,egla,eg->ekl', B, B, w * factor[:, None])          # (nel, nne, nne), the same for every component
-            dofs = (self.conn[:, :, None] * dim + np.arange(dim)).reshape(nel, nne * dim)
             full = np.zeros((nel, nne * dim, nne * dim))
             for c in range(dim):
                 full[:, c::dim, c::dim] = Ke
             Ke = full
         else:
-            lam_mu = self.nu / ((1.0 + self.nu) * (1.0 - 2.0 * self.nu)), 1.0 / (2.0 * (1.0 + self.nu))   # lambda and mu for E = 1
-            lam, mu = lam_mu
+            lam, mu = self.nu / ((1.0 + self.nu) * (1.0 - 2.0 * self.nu)), 1.0 / (2.0 * (1.0 + self.nu))   # lambda and mu for E = 1
             nstrain = 3 if dim == 2 else 6
             C = np.zeros((nstrain, nstrain))
             C[:dim, :dim] = lam
@@ -150,16 +168,24 @@ class MeshMotion:
             for a in range(dim):
                 Bv[:, :, a, a::dim] = B[..., a]                                      # eps_aa = d u_a / d x_a
             pairs = [(0, 1)] if dim == 2 else [(0, 1), (0, 2), (1, 2)]
-            for s, (a, b) in enumerate(pairs, start=dim):                            # engineering shear: d u_a / d x_b + d u_b / d x_a
-                Bv[:, :, s, a::dim] = B[..., b]
-                Bv[:, :, s, b::dim] = B[..., a]
+            for k, (a, b) in enumerate(pairs, start=dim):                            # engineering shear: d u_a / d x_b + d u_b / d x_a
+                Bv[:, :, k, a::dim] = B[..., b]
+                Bv[:, :, k, b::dim] = B[..., a]
             Ke = np.einsum('egsi,st,egtj,eg->eij', Bv, C, Bv, w * factor[:, None])
-            dofs = (self.conn[:, :, None] * dim + np.arange(dim)).reshape(nel, nne * dim)
 
+        dofs = (conn[:, :, None] * dim + np.arange(dim)).reshape(nel, nne * dim)
         rows = np.repeat(dofs, nne * dim, axis=1).ravel()
         cols = np.tile(dofs, (1, nne * dim)).ravel()
         n = self.n_nodes * dim
+
         return sp.csr_matrix((Ke.ravel(), (rows, cols)), shape=(n, n))
+
+    def _factor_of_elements(self, coords):
+
+        """The stiffening factor of every element, from the sizes of all of them (the mean over the whole mesh)."""
+
+        J = np.einsum('eka,gkb->egab', coords[self.conn], self._dN)           # only the Jacobians: the gradients are made block by block
+        return self._element_factor(np.abs(np.linalg.det(J)) * self._weights)
 
     def _factor(self, coords, held):
 
@@ -320,6 +346,15 @@ class MeshMotion:
             else:
                 break
         return x
+
+    def shape_quality(self, coords=None):
+
+        """The shape of the elements on coords (default the reference): {'scaled_jacobian', 'aspect_ratio'} of every element (see
+        Source/Pre_processing/Quality.py). quality() says how much the volumes changed; this says whether the angles and the proportions are still
+        good: an affine shear keeps the first at 1 and closes the second."""
+
+        from Source.Pre_processing.Quality import shape_quality
+        return shape_quality(self.mesh, self.reference if coords is None else coords)
 
     def element_quality(self, coords=None):
 

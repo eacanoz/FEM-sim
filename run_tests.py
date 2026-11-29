@@ -28,6 +28,8 @@ SUITES = [
     "Test/test_flow_limits.py",
     "Test/test_turbulence_options.py",
     "Test/test_viscoelastic_limits.py",
+    "Test/test_mesh_quality.py",
+    "Test/test_free_surface_limits.py",
     "Test/test_convection_supg.py",
     "Test/test_triangles_gmsh.py",
     "Test/test_cad_import.py",

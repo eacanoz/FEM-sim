@@ -6,6 +6,7 @@
 
 # Main Class for FEA model
 
+import gc
 import numpy as np
 import matplotlib.pyplot as plt
 
@@ -86,6 +87,7 @@ class Model(object):
         self._geometry = None      # Discretization, built on first use by the vectorized path
         self._layout = None        # DofLayout of the physics fields
         self._system_cache = None  # System, rebuilt at the start of every solve()
+        self.collect_above_dofs = 10000   # a discarded System of more dofs is collected at once (see _discard_system)
         self.mesh_velocity = None  # nodal velocity of the mesh (n_nodes, dim) of an ALE step: the convection uses u - w (moveNodes with dt)
 
     @property
@@ -161,7 +163,21 @@ class Model(object):
         for node, c in zip(self._mesh.NL, xy):
             node.coor = tuple(float(v) for v in c)
         self._geometry = None
-        self._system_cache = None
+        self._discard_system()
+
+    def _discard_system(self):
+
+        """Drops the System of the model. Its terms hold the system (term.system) and the system its terms: a cycle that Python frees only when
+        its generational collector gets to the oldest objects, and the terms hold the big arrays (the basis of a law of the 6 components of a 3D
+        conformation weighs some 840 kB per element). A surface that moves, rebuilding the system at every iteration, kept hundreds of MB to
+        gigabytes of such garbage per iteration (31 GB in 27 iterations of 90 000 unknowns). A system of more than `collect_above_dofs`
+        dofs is therefore collected here, at once; the small ones, whose collection costs more than they weigh, wait for the collector."""
+
+        system, self._system_cache = self._system_cache, None
+
+        if system is not None and system.layout.ndof > self.collect_above_dofs:
+            del system
+            gc.collect()
 
     def region_field(self, values, default=None):
 
@@ -309,7 +325,7 @@ class Model(object):
         (path, every): saves a restart file of a transient study every `every` steps (10 by default). resume=path: continues a
         transient study from that file. Details in Source/Simulation/Monitoring.py."""
 
-        self._system_cache = None  # boundary conditions and coefficients may have changed
+        self._discard_system()  # boundary conditions and coefficients may have changed
 
         if self.solverOptions is None:
             self.solverConfiguration(Method=SolverType.auto)

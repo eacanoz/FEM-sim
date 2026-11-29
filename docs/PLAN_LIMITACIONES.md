@@ -138,6 +138,8 @@ Hecho cuando: contracción 4:1 de Alves con las longitudes de remolino dentro de
 
 Hecho cuando: la fuga de memoria tiene causa y arreglo, y la malla móvil puede remallar en 3D.
 
+**Estado: hecho en parte el 2026-11-29.** Hecho: la fuga de `FreeSurface3D` tiene causa (ciclos de referencias sistema ↔ términos que retienen matrices grandes hasta que llega el recolector; no eran las cachés de `moveNodes`) y arreglo (`Model._discard_system`: +210 MB por iteración a memoria plana); reintento automático con relajación menor en las tres superficies libres; calidad de forma (jacobiano escalado y razón de aspecto, 2D y 3D); ensamblado del pseudo-sólido por bloques (204 a 59 MB); documentado cuál superficie libre usar (`FreeSurface` o `MovingFreeSurface`) y que no se mueven superficies en el espacio. Pendiente: remallado 3D (reconstruir la geometría desde la superficie deformada, mallar con gmsh y transferir campos) y en `FreeSurface3D` la sección estrellada y la superficie libre total.
+
 ## Bloque 8. Llenado Hele-Shaw, inyección y empaque
 
 | Punto | Clase | Acción |
