@@ -145,6 +145,22 @@ turbulence.coupleFlow()
   distancia del nodo vecino a la pared.
 - Para SST hay que usar `globalization='pseudo-transient'`: Newton solo diverge desde el arranque.
 
+### 2.2.1 Constantes, transporte turbulento de calor y especies
+
+```python
+turbulence.setConstants(kappa=0.37)                 # SA: cb1, cb2, sigma, kappa, cw2, cw3, cv1, ct3, cv2, cv3, cn1
+turbulence.setConstants(beta1=0.09)                 # SST: beta_star, a1, sk1, sw1, beta1, alpha1, sk2, sw2, beta2, alpha2
+model = Model(..., psc=[ff, sa, ht, mt])
+turbulence.setTurbulentTransport(Pr_t=0.85, Sc_t=0.7, species=['A'])
+```
+
+- `setConstants` cambia las constantes del modelo (un nombre desconocido da error; $c_{w1}$ sale de $c_{b1}$, $c_{b2}$, $\sigma$ y $\kappa$). Los
+  valores por defecto son los de siempre (`SA_DEFAULTS`, `SST_DEFAULTS`).
+- `setTurbulentTransport` añade a la temperatura (física `ht` del mismo modelo) la conductividad $\rho C_p\,\nu_t/\mathrm{Pr}_t$ y a cada especie
+  la difusividad $\nu_t/\mathrm{Sc}_t$, con $\nu_t$ del modelo de turbulencia (en SST, con $S$ de la velocidad calculada). Es un término puntual
+  con derivadas automáticas, también en axisimétrico. Sin llamarlo, el calor y las especies son laminares.
+- Si no se llama a `coupleFlow`, al construir el sistema sale un aviso: sin él el modelo de turbulencia no cambia el flujo.
+
 ### 2.3 Configuración del solver
 
 ```python
@@ -241,6 +257,11 @@ Tests en `Test/test_turbulence.py` (Spalart-Allmaras) y `Test/test_sst.py` (k-ω
 | Caso | Dónde | Qué comprueba |
 |---|---|---|
 | Distancia a la pared | `test_turbulence.py::test_wall_distance` | Distancia mínima a los segmentos rectos |
+| Constantes como parámetros | `test_turbulence_options.py::test_constants_are_parameters`, `test_sa_kappa_moves_the_centreline_velocity_as_the_log_law_says` | Valores por defecto sin cambio; $\beta_1$ fija $\omega$ de pared; bajar $\kappa$ de 0.41 a 0.37 sube $U_c^+$ en 1.55 (la ley logarítmica da 1.58) |
+| Aviso de `coupleFlow` | `test_turbulence_options.py::test_warning_of_a_turbulence_model_that_is_not_coupled` | SA y SST |
+| Distancia en pared curva cuadrática | `test_turbulence_options.py::test_wall_distance_follows_a_curved_quadratic_wall` | Anillo con T6: error 5.0e-3 con las cuerdas, 5.3e-4 con la parábola muestreada en 8 (h = 0.3); 3.0e-3 y 2.7e-4 con h = 0.15 |
+| Canal con calor frente a Kader (1981) | `test_turbulence_options.py::test_heated_channel_against_kader_with_sa`, `..._with_sst` | Flujo de calor uniforme: subcapa $T^+ = \mathrm{Pr}\,y^+$ a 4e-4; fuera de la zona amortiguadora ($y^+ > 30$) a 4.1 % ($Re_\tau$ = 180, Pr 0.71), 6.9 % (395, 0.71) y 11.1 % (180, Pr 7) con SA, y a 10.2 % con SST; $T^+$ del centro −4.1 %, −6.9 %, +10.5 % y −7.9 % |
+| Calor = especies | `test_turbulence_options.py::test_turbulent_schmidt_equals_prandtl_for_a_passive_species` | Con $\mathrm{Sc}_t = \mathrm{Pr}_t$ y $D = \nu/\mathrm{Sc}$ el perfil de la especie es el de la temperatura, a 6e-14 |
 | Canal turbulento | `test_turbulence.py::test_turbulent_channel` | Subcapa viscosa $u^+ = y^+$, ley de pared de Reichardt, centro frente a la DNS de Moser, Kim & Mansour (1999) |
 | Límite laminar | `test_turbulence.py::test_laminar_limit` | Con $\tilde\nu$ nulo se recupera el flujo laminar |
 | Tangente acoplada | `test_turbulence.py::test_tangent_of_the_coupled_model` | Jacobiano del sistema acoplado |
@@ -267,12 +288,16 @@ Ejecución (desde la raíz del proyecto):
 - **Sin funciones de pared:** la malla debe resolver la subcapa viscosa ($y^+ < 1$). Con mallas gruesas, los resultados
   cerca de la pared no son fiables.
 - **SA sin término de transición:** $f_{t2}$ se omite; la transición laminar-turbulenta no se predice.
-- **Distancia a la pared:** es la distancia a los segmentos rectos. En paredes curvas el error es $O(h^2)$ (la cuerda).
+- **Distancia a la pared:** es la distancia a los segmentos de las aristas; una arista cuadrática (3 nodos) se muestrea en 8 segmentos a lo largo de su
+  parábola, lo que baja el error de $O(h^2)$ a $O(h^3)$ (el anillo con T6: 10 veces menos). En una malla lineal solo hay cuerdas y en 3D las caras
+  siguen siendo triángulos planos por sus nodos; la distancia a la geometría real (CAD) no se calcula.
 - **Dependencia de la inicialización:** los dos modelos pueden converger a soluciones distintas según el arranque; la
+- **SST en mallas cuadráticas fuera del canal.** La placa plana a $Re = 10^6$ cierra con Q4 (residuo 1e-11 en 205 iteraciones) y no con Q9 con las mismas incógnitas (el residuo se queda en 1e-2 en $\ln\omega$ y $k$, en el arranque de la capa límite). No son los `max`/`min` del modelo (probado con versiones suaves). Con SST fuera del canal, use Q4; en Q9/T6 el canal sí cierra.
   continuación desde un flujo laminar es lo habitual.
 - **Suelo de $k$:** el suelo `1e-3 × k_in` altera ligeramente la solución cerca de la pared; el valor se elige para no
   cambiarla de forma apreciable.
-- **Constantes fijas:** no hay ajuste de constantes desde la interfaz; cambiarlas exige editar `Turbulence.py`.
-- **Requiere `coupleFlow`:** si no se llama, la viscosidad turbulenta no entra en las ecuaciones de flujo y el modelo no
+- **Constantes:** se cambian con `setConstants` (ver 2.2.1); no hay ajuste automático.
+- **Requiere `coupleFlow`:** si no se llama, la viscosidad turbulenta no entra en las ecuaciones de flujo; ahora avisa al construir el sistema.
   hace nada.
-- **Sin superficie libre ni transporte de calor turbulento:** la difusividad turbulenta de calor no se calcula aquí.
+- **Sin superficie libre.** El transporte turbulento de calor y especies es opcional (`setTurbulentTransport`) y con número de Prandtl/Schmidt turbulento
+  constante; la validación es un canal con flujo de calor uniforme frente a Kader (4 a 11 % fuera de la zona amortiguadora, 17 a 22 % en ella).

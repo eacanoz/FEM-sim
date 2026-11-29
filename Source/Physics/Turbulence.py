@@ -29,6 +29,8 @@
 # 'wall_distance', fixed at every node. Axisymmetric studies need nothing else for the scalars, whose integrals carry r;
 # k-omega SST adds the hoop strain to S^2.
 
+import warnings
+
 import numpy as np
 
 import jax
@@ -47,6 +49,20 @@ CB1, CB2, SIGMA, KAPPA = 0.1355, 0.622, 2.0 / 3.0, 0.41
 CW1 = CB1 / KAPPA ** 2 + (1.0 + CB2) / SIGMA
 CW2, CW3, CV1 = 0.3, 2.0, 7.1
 CT3, CV2, CV3, CN1 = 1.2, 0.7, 0.9, 16.0
+
+# The constants as a dictionary: sa.setConstants changes them. cw1 follows from cb1, cb2, sigma and kappa.
+SA_DEFAULTS = dict(cb1=CB1, cb2=CB2, sigma=SIGMA, kappa=KAPPA, cw2=CW2, cw3=CW3, cv1=CV1, ct3=CT3, cv2=CV2, cv3=CV3, cn1=CN1)
+
+
+def _constants(defaults, changes, model):
+
+    """The constants of a model with `changes` (a dict of names of `defaults`) applied; an unknown name is an error."""
+
+    unknown = set(changes or {}) - set(defaults)
+    if unknown:
+        raise ValueError(f"Constantes desconocidas de {model}: {sorted(unknown)} (validas: {sorted(defaults)}).")
+
+    return {**defaults, **{k: float(v) for k, v in (changes or {}).items()}}
 
 
 # Triangles through all the nodes of a wall face, by its number of nodes (the node order of Elements.py)
@@ -84,10 +100,32 @@ def _triangle_distance(P, A, B, C):
     return np.sqrt(np.min(d2, axis=1))
 
 
-def wall_distance(mesh, walls):
+def _edge_segments(xy, walls, samples):
+
+    """Ends (a, b) of the segments that follow the wall edges: the chord of a two-node edge, `samples` chords of the parabola through the
+    three nodes (end, middle, end) of a quadratic edge."""
+
+    s = np.linspace(0.0, 1.0, samples + 1)
+    shape = np.stack([(1.0 - s) * (1.0 - 2.0 * s), 4.0 * s * (1.0 - s), s * (2.0 * s - 1.0)], axis=1)       # N of nodes at s = 0, 1/2, 1
+    a, b = [], []
+
+    for edge in walls:
+        if len(edge) == 3:
+            points = shape @ xy[list(edge)]
+            a.append(points[:-1]), b.append(points[1:])
+        else:
+            for i in range(len(edge) - 1):
+                a.append(xy[edge[i]][None]), b.append(xy[edge[i + 1]][None])
+
+    return np.concatenate(a), np.concatenate(b)
+
+
+def wall_distance(mesh, walls, edge_samples=8):
 
     """Nodal distance to the walls (list of boundary facets): the minimum over their straight segments in 2D, over the flat
-    triangles of the faces in 3D. Exact for straight (flat) walls; on a curved wall the error is that of its chords, O(h^2)."""
+    triangles of the faces in 3D. Exact for straight (flat) walls. An edge of three nodes (quadratic mesh) is sampled along its parabola
+    in `edge_samples` segments, so a curved wall is followed to O(h^3 / samples^2) instead of the O(h^2) of its chords (a linear mesh
+    has only the chords; 3D faces are still flat triangles through their nodes)."""
 
     if getattr(mesh, 'PD', 2) == 3:
         xyz = mesh.coords[:, :3]
@@ -102,9 +140,7 @@ def wall_distance(mesh, walls):
 
     xy = mesh.coords[:, :2]
 
-    # An edge of three nodes gives two segments, which follow a curved wall more closely
-    a = np.array([xy[edge[i]] for edge in walls for i in range(len(edge) - 1)])
-    b = np.array([xy[edge[i + 1]] for edge in walls for i in range(len(edge) - 1)])
+    a, b = _edge_segments(xy, walls, int(edge_samples))
     t = b - a
     length2 = np.sum(t * t, axis=1)
 
@@ -120,9 +156,9 @@ def wall_distance(mesh, walls):
     return d
 
 
-def _fv1(chi):
+def _fv1(chi, cv1=CV1):
     chi3 = chi ** 3
-    return chi3 / (chi3 + CV1 ** 3)
+    return chi3 / (chi3 + cv1 ** 3)
 
 
 class SAViscosity(ViscosityLaw):
@@ -132,16 +168,16 @@ class SAViscosity(ViscosityLaw):
 
     uses_temperature = True
 
-    def __init__(self, mu, rho):
-        self.mu, self.rho = float(mu), float(rho)
+    def __init__(self, mu, rho, cv1=CV1):
+        self.mu, self.rho, self.cv1 = float(mu), float(rho), float(cv1)
         self.nu = self.mu / self.rho
 
     def __call__(self, gamma2, nut):
         positive = jnp.maximum(nut, 0.0)
-        return self.mu + self.rho * positive * _fv1(positive / self.nu) + 0.0 * gamma2
+        return self.mu + self.rho * positive * _fv1(positive / self.nu, self.cv1) + 0.0 * gamma2
 
 
-def sa_law(nu, dim=2):
+def sa_law(nu, dim=2, constants=None):
 
     """Pointwise law of the Spalart-Allmaras equation for GradientLawTerm.
 
@@ -152,6 +188,10 @@ def sa_law(nu, dim=2):
     """
 
     n = int(dim)
+    c = _constants(SA_DEFAULTS, constants, 'Spalart-Allmaras')
+    cb1, cb2, sigma, kappa, cw2, cw3, cv1, ct3, cv2, cv3, cn1 = (c[k] for k in ('cb1', 'cb2', 'sigma', 'kappa', 'cw2', 'cw3', 'cv1', 'ct3',
+                                                                                'cv2', 'cv3', 'cn1'))
+    cw1 = cb1 / kappa ** 2 + (1.0 + cb2) / sigma
 
     def law(w):
         nut, g_nut = w[0], w[1:1 + n]
@@ -161,33 +201,123 @@ def sa_law(nu, dim=2):
         W = 0.5 * (G - G.T)
         vort = jnp.sqrt(2.0 * jnp.sum(W * W) + 1e-30)
         chi = nut / nu
-        fv1 = _fv1(chi)
+        fv1 = _fv1(chi, cv1)
         fv2 = 1.0 - chi / (1.0 + chi * fv1)
-        kd2 = (KAPPA * d) ** 2
+        kd2 = (kappa * d) ** 2
 
         s_bar = nut * fv2 / kd2
-        s_tilde = jnp.where(s_bar >= -CV2 * vort, vort + s_bar,
-                            vort + vort * (CV2 ** 2 * vort + CV3 * s_bar) / ((CV3 - 2.0 * CV2) * vort - s_bar))
+        s_tilde = jnp.where(s_bar >= -cv2 * vort, vort + s_bar,
+                            vort + vort * (cv2 ** 2 * vort + cv3 * s_bar) / ((cv3 - 2.0 * cv2) * vort - s_bar))
         s_safe = jnp.maximum(s_tilde, 1e-16)
         r = jnp.minimum(nut / (s_safe * kd2), 10.0)
-        g = r + CW2 * (r ** 6 - r)
-        fw = g * ((1.0 + CW3 ** 6) / (g ** 6 + CW3 ** 6)) ** (1.0 / 6.0)
+        g = r + cw2 * (r ** 6 - r)
+        fw = g * ((1.0 + cw3 ** 6) / (g ** 6 + cw3 ** 6)) ** (1.0 / 6.0)
 
         positive = nut >= 0.0
-        production = jnp.where(positive, CB1 * s_tilde * nut, CB1 * (1.0 - CT3) * vort * nut)
-        destruction = jnp.where(positive, CW1 * fw * (nut / d) ** 2, -CW1 * (nut / d) ** 2)
+        production = jnp.where(positive, cb1 * s_tilde * nut, cb1 * (1.0 - ct3) * vort * nut)
+        destruction = jnp.where(positive, cw1 * fw * (nut / d) ** 2, -cw1 * (nut / d) ** 2)
         chi3 = chi ** 3
-        fn = jnp.where(positive, 1.0, (CN1 + chi3) / (CN1 - chi3))
+        fn = jnp.where(positive, 1.0, (cn1 + chi3) / (cn1 - chi3))
 
-        flux = (nu + nut * fn) * g_nut / SIGMA
-        source = -CB2 * (g_nut @ g_nut) / SIGMA - production + destruction
+        flux = (nu + nut * fn) * g_nut / sigma
+        source = -cb2 * (g_nut @ g_nut) / sigma - production + destruction
 
         return jnp.concatenate([jnp.array([source]), flux])
 
     return law
 
 
-class sa(physics):
+def _warn_if_not_coupled(turbulence, law_name):
+
+    """Warns if the flow physics of the model does not use the eddy viscosity: without coupleFlow() the turbulence model solves its own
+    equations and changes nothing in the flow."""
+
+    parts = getattr(turbulence.modelRef.physics, 'parts', {})
+    flow = next((part for part in parts.values() if getattr(part, 'computes_velocity', False)), None)
+    law = None if flow is None else getattr(flow, 'viscosity_law', None)
+
+    if flow is not None and type(law).__name__ != law_name:
+        warnings.warn("La turbulencia no esta acoplada al flujo: la viscosidad turbulenta no entra en las ecuaciones de cantidad de "
+                      "movimiento y el modelo no cambia el flujo. Llame a model.physics.turbulence.coupleFlow().", stacklevel=3)
+
+
+class _EddyTransport:
+
+    """Turbulent transport of heat and species by the eddy viscosity of the model: the extra diffusion alpha_t = nu_t / Pr_t of a temperature
+    (as a conductivity rho Cp nu_t / Pr_t) and D_t = nu_t / Sc_t of a species. setTurbulentTransport(Pr_t=0.85) for the temperature of
+    the heat physics of the same model, Sc_t for species. The term is a pointwise law of the scalar, of u (its gradient gives S) and
+    of the fields of the model, with automatic derivatives."""
+
+    def setTurbulentTransport(self, Pr_t=None, Sc_t=None, species=(), heat='T'):
+
+        """Turbulent Prandtl number Pr_t (usually 0.85 to 0.9) for the temperature field `heat`, and turbulent Schmidt number Sc_t (about
+        0.7 to 1) for the species named in `species`. None leaves that transport laminar. Call it again to change them."""
+
+        transport = {}
+        if Pr_t is not None:
+            if not Pr_t > 0:
+                raise ValueError("El numero de Prandtl turbulento debe ser positivo.")
+            transport[heat] = ('heat', float(Pr_t))
+        if species:
+            if Sc_t is None or not Sc_t > 0:
+                raise ValueError("Las especies necesitan un numero de Schmidt turbulento positivo (Sc_t).")
+            transport.update({name: ('species', float(Sc_t)) for name in species})
+
+        self.transport = transport
+
+    def _add_transport(self, system, layout, disc):
+
+        """The extra diffusion of each scalar: R += integral grad(N) . (coefficient nu_t / Pr_t) grad(phi)."""
+
+        for name, (kind, number) in getattr(self, 'transport', {}).items():
+            if name not in layout.names:
+                raise ValueError(f"El transporte turbulento usa el campo '{name}', que no existe en el modelo.")
+            coefficient = self.rho * self._heat_capacity() if kind == 'heat' else 1.0
+            axisymmetric = disc.axisymmetric
+            inputs = [name, 'u'] + self._eddy_fields
+            key = ('eddy-transport', type(self).__name__, self.nu, disc.dim, tuple(sorted(self.constants.items())), coefficient, number,
+                   axisymmetric)
+            law = cached_law(key, lambda: PointwiseLaw(self._transport_law(disc.dim, axisymmetric, coefficient / number)))
+            system.add_gradient_law(law, inputs, [name], gauss_inputs=disc.radius[..., None] if axisymmetric else None)
+
+    def _heat_capacity(self):
+
+        parts = getattr(self.modelRef.physics, 'parts', {})
+        heat = parts.get('heat')
+        return float(self.mat.Cp) if heat is None else float(heat.M_const) / self.rho
+
+
+def _sa_transport_law(turbulence, dim, axisymmetric, factor):
+
+    n, nu, cv1 = int(dim), turbulence.nu, turbulence.constants.get('cv1', CV1)
+
+    def law(w):
+        nut = jnp.maximum(w[1 + n + n + n * n], 0.0)
+        return jnp.concatenate([jnp.zeros(1), factor * nut * _fv1(nut / nu, cv1) * w[1:1 + n]])
+
+    return law
+
+
+def _sst_transport_law(turbulence, dim, axisymmetric, factor):
+
+    n = int(dim)
+    viscosity = SSTViscosity(turbulence.mu, turbulence.rho, turbulence.constants)
+    i_G, i_k = 1 + n + n, 1 + n + n + n * n
+    i_g, i_d = i_k + 1 + n, i_k + 2 * (1 + n)
+
+    def law(w):
+        G = w[i_G:i_G + n * n].reshape(n, n)
+        E = 0.5 * (G + G.T)
+        s2 = 2.0 * jnp.sum(E * E)
+        if axisymmetric:
+            s2 = s2 + 2.0 * (w[1 + n] / w[-1]) ** 2
+        nu_t = (viscosity(s2, w[i_k], w[i_g], w[i_d]) - turbulence.mu) / turbulence.rho
+        return jnp.concatenate([jnp.zeros(1), factor * nu_t * w[1:1 + n]])
+
+    return law
+
+
+class sa(_EddyTransport, physics):
 
     part_name = 'turbulence'
     ConstRel = 'dnu~/dt + u.grad(nu~) = P - D + [div((nu + nu~) grad nu~) + cb2 |grad nu~|^2] / sigma'
@@ -211,6 +341,19 @@ class sa(physics):
         self.Stab = 'SUPG'
         self.C_const = 1.0
         self.M_const = 1.0
+        self.constants = {}                            # changes to SA_DEFAULTS (setConstants)
+        self._eddy_fields = ['nut']                    # the fields of the eddy viscosity (turbulent transport)
+
+    def _transport_law(self, dim, axisymmetric, factor):
+        return _sa_transport_law(self, dim, axisymmetric, factor)
+
+    def setConstants(self, **constants):
+
+        """Changes constants of the model: cb1, cb2, sigma, kappa, cw2, cw3, cv1, ct3, cv2, cv3, cn1 (SA_DEFAULTS; cw1 follows from
+        cb1, cb2, sigma and kappa). Calling it again adds to what was changed; setConstants(**{}) leaves them."""
+
+        _constants(SA_DEFAULTS, constants, 'Spalart-Allmaras')
+        self.constants = {**self.constants, **{k: float(v) for k, v in constants.items()}}
 
 
     # ----- setup -----
@@ -236,14 +379,14 @@ class sa(physics):
         """Gives the flow physics of the same model the effective viscosity mu + rho nu~ f_v1."""
 
         flow = next(part for part in self.modelRef.physics.parts.values() if getattr(part, 'computes_velocity', False))
-        flow.setViscosityLaw(SAViscosity(self.mu, self.rho), temperature='nut')
+        flow.setViscosityLaw(SAViscosity(self.mu, self.rho, self.constants.get('cv1', CV1)), temperature='nut')
 
     def eddyViscosity(self):
 
         """Nodal turbulent viscosity mu_t = rho nu~ f_v1."""
 
         nut = np.maximum(np.asarray(self.var['nut'].values, dtype=float), 0.0)
-        return self.rho * nut * np.asarray(_fv1(nut / self.nu))
+        return self.rho * nut * np.asarray(_fv1(nut / self.nu, self.constants.get('cv1', CV1)))
 
     def derived_fields(self, model):
         return {'eddy_viscosity': self.eddyViscosity()}
@@ -255,6 +398,7 @@ class sa(physics):
         if not self.walls:
             raise ValueError("Spalart-Allmaras necesita las paredes: model.physics.turbulence.setWalls(aristas).")
 
+        _warn_if_not_coupled(self, 'SAViscosity')
         d = wall_distance(model.mesh, self.walls)
         self.var['wall_distance'].updateField(d)
         system.set_dirichlet(layout.dofs('wall_distance')[:, 0], d)
@@ -263,8 +407,10 @@ class sa(physics):
         system.add_mass(layout.scatter_matrix(ops.mass(disc, self.M_const), rows, rows))
         self.add_convection(system, layout, disc, 'nut', k=self.nu, k_in_residual=False)
 
-        law = cached_law(('spalart-allmaras', self.nu, disc.dim), lambda: PointwiseLaw(sa_law(self.nu, disc.dim)))
+        law = cached_law(('spalart-allmaras', self.nu, disc.dim, tuple(sorted(self.constants.items()))),
+                         lambda: PointwiseLaw(sa_law(self.nu, disc.dim, self.constants)))
         system.add_gradient_law(law, ['nut', 'u', 'wall_distance'], ['nut'])
+        self._add_transport(system, layout, disc)
 
 
 # ----------------------------------------------------------------------------------------------------------------
@@ -286,8 +432,10 @@ SK1, SW1, BETA1, ALPHA1 = 0.85, 0.5, 0.075, 5.0 / 9.0
 SK2, SW2, BETA2, ALPHA2 = 1.0, 0.856, 0.0828, 0.44
 _EPS = 1e-30
 
+SST_DEFAULTS = dict(beta_star=BETA_STAR, a1=A1, sk1=SK1, sw1=SW1, beta1=BETA1, alpha1=ALPHA1, sk2=SK2, sw2=SW2, beta2=BETA2, alpha2=ALPHA2)
 
-def _sst_functions(k, g, grad_k, grad_g, d, nu):
+
+def _sst_functions(k, g, grad_k, grad_g, d, nu, c=SST_DEFAULTS):
 
     """Positive part of k, omega = exp(g), the blending functions F1, F2 and the cross-diffusion grad k . grad g."""
 
@@ -296,16 +444,16 @@ def _sst_functions(k, g, grad_k, grad_g, d, nu):
     d = jnp.maximum(d, 1e-12)
     sqrt_k = jnp.sqrt(kp + _EPS)
     cross = grad_k @ grad_g
-    cd = jnp.maximum(2.0 * SW2 * cross, 1e-20)
-    arg1 = jnp.minimum(jnp.maximum(sqrt_k / (BETA_STAR * wp * d), 500.0 * nu / (d ** 2 * wp)),
-                       4.0 * SW2 * kp / (cd * d ** 2))
-    arg2 = jnp.maximum(2.0 * sqrt_k / (BETA_STAR * wp * d), 500.0 * nu / (d ** 2 * wp))
+    cd = jnp.maximum(2.0 * c['sw2'] * cross, 1e-20)
+    arg1 = jnp.minimum(jnp.maximum(sqrt_k / (c['beta_star'] * wp * d), 500.0 * nu / (d ** 2 * wp)),
+                       4.0 * c['sw2'] * kp / (cd * d ** 2))
+    arg2 = jnp.maximum(2.0 * sqrt_k / (c['beta_star'] * wp * d), 500.0 * nu / (d ** 2 * wp))
 
     return kp, wp, jnp.tanh(arg1 ** 4), jnp.tanh(arg2 ** 2), cross
 
 
-def _sst_nut(kp, wp, strain, f2):
-    return A1 * kp / jnp.maximum(A1 * wp, strain * f2)
+def _sst_nut(kp, wp, strain, f2, a1=A1):
+    return a1 * kp / jnp.maximum(a1 * wp, strain * f2)
 
 
 class SSTViscosity(ViscosityLaw):
@@ -313,19 +461,20 @@ class SSTViscosity(ViscosityLaw):
     """Effective viscosity of k-omega SST, mu + rho a1 k / max(a1 omega, S F2), with omega = exp(g): a law of several
     fields, ff.setViscosityLaw(law, fields=('k', 'ln_omega', 'wall_distance')) (sst.coupleFlow does it)."""
 
-    def __init__(self, mu, rho):
+    def __init__(self, mu, rho, constants=None):
         self.mu, self.rho = float(mu), float(rho)
         self.nu = self.mu / self.rho
+        self.c = _constants(SST_DEFAULTS, constants, 'k-omega SST')
 
     def __call__(self, gamma2, k, g, d):
         kp, wp = jnp.maximum(k, 0.0), jnp.exp(g)
         d = jnp.maximum(d, 1e-12)
-        arg2 = jnp.maximum(2.0 * jnp.sqrt(kp + _EPS) / (BETA_STAR * wp * d), 500.0 * self.nu / (d ** 2 * wp))
+        arg2 = jnp.maximum(2.0 * jnp.sqrt(kp + _EPS) / (self.c['beta_star'] * wp * d), 500.0 * self.nu / (d ** 2 * wp))
         strain = jnp.sqrt(gamma2 + _EPS)
-        return self.mu + self.rho * _sst_nut(kp, wp, strain, jnp.tanh(arg2 ** 2))
+        return self.mu + self.rho * _sst_nut(kp, wp, strain, jnp.tanh(arg2 ** 2), self.c['a1'])
 
 
-def sst_law(nu, axisymmetric=False, dim=2):
+def sst_law(nu, axisymmetric=False, dim=2, constants=None):
 
     """Pointwise law of the k and ln(omega) equations for GradientLawTerm.
 
@@ -336,6 +485,7 @@ def sst_law(nu, axisymmetric=False, dim=2):
     """
 
     n = int(dim)
+    c = _constants(SST_DEFAULTS, constants, 'k-omega SST')
     i_g = 1 + n
     i_u = i_g + 1 + n
     i_G = i_u + n
@@ -346,22 +496,22 @@ def sst_law(nu, axisymmetric=False, dim=2):
         G = w[i_G:i_d].reshape(n, n)
         d = w[i_d]
 
-        kp, wp, f1, f2, cross = _sst_functions(k, g, g_k, g_g, d, nu)
+        kp, wp, f1, f2, cross = _sst_functions(k, g, g_k, g_g, d, nu, c)
         E = 0.5 * (G + G.T)
         s2 = 2.0 * jnp.sum(E * E)                                   # S^2
         if axisymmetric:
             s2 = s2 + 2.0 * (w[i_u] / w[i_d + 1 + n]) ** 2          # hoop strain: u_r / r
-        nut = _sst_nut(kp, wp, jnp.sqrt(s2 + _EPS), f2)
+        nut = _sst_nut(kp, wp, jnp.sqrt(s2 + _EPS), f2, c['a1'])
 
-        sigma_k = f1 * SK1 + (1.0 - f1) * SK2
-        sigma_w = f1 * SW1 + (1.0 - f1) * SW2
-        alpha = f1 * ALPHA1 + (1.0 - f1) * ALPHA2
-        beta = f1 * BETA1 + (1.0 - f1) * BETA2
+        sigma_k = f1 * c['sk1'] + (1.0 - f1) * c['sk2']
+        sigma_w = f1 * c['sw1'] + (1.0 - f1) * c['sw2']
+        alpha = f1 * c['alpha1'] + (1.0 - f1) * c['alpha2']
+        beta = f1 * c['beta1'] + (1.0 - f1) * c['beta2']
 
-        production_k = jnp.minimum(nut * s2, 10.0 * BETA_STAR * kp * wp)
-        s_k = -production_k + BETA_STAR * k * wp
+        production_k = jnp.minimum(nut * s2, 10.0 * c['beta_star'] * kp * wp)
+        s_k = -production_k + c['beta_star'] * k * wp
         diffusivity = nu + sigma_w * nut
-        s_g = -alpha * s2 / wp + beta * wp - diffusivity * (g_g @ g_g) - 2.0 * (1.0 - f1) * SW2 * cross / wp
+        s_g = -alpha * s2 / wp + beta * wp - diffusivity * (g_g @ g_g) - 2.0 * (1.0 - f1) * c['sw2'] * cross / wp
         flux_k = (nu + sigma_k * nut) * g_k
         flux_g = diffusivity * g_g
 
@@ -370,7 +520,7 @@ def sst_law(nu, axisymmetric=False, dim=2):
     return law
 
 
-class sst(physics):
+class sst(_EddyTransport, physics):
 
     part_name = 'turbulence'
     ConstRel = 'k-omega SST (Menter 2003)'
@@ -396,6 +546,19 @@ class sst(physics):
         self.Stab = 'SUPG'
         self.C_const = 1.0
         self.M_const = 1.0
+        self.constants = {}          # changes to SST_DEFAULTS (setConstants)
+        self._eddy_fields = ['k', 'ln_omega', 'wall_distance']
+
+    def _transport_law(self, dim, axisymmetric, factor):
+        return _sst_transport_law(self, dim, axisymmetric, factor)
+
+    def setConstants(self, **constants):
+
+        """Changes constants of the model: beta_star, a1, sk1, sw1, beta1, alpha1, sk2, sw2, beta2, alpha2 (SST_DEFAULTS: the inner k-omega set 1
+        and the outer k-epsilon set 2 that F1 blends). The wall value of omega, 60 nu / (beta1 dy^2), follows beta1."""
+
+        _constants(SST_DEFAULTS, constants, 'k-omega SST')
+        self.constants = {**self.constants, **{k: float(v) for k, v in constants.items()}}
 
 
     def setWalls(self, edges):
@@ -426,7 +589,7 @@ class sst(physics):
         """Gives the flow physics of the same model the effective viscosity mu + rho nu_t(k, omega)."""
 
         flow = next(part for part in self.modelRef.physics.parts.values() if getattr(part, 'computes_velocity', False))
-        flow.setViscosityLaw(SSTViscosity(self.mu, self.rho), fields=('k', 'ln_omega', 'wall_distance'))
+        flow.setViscosityLaw(SSTViscosity(self.mu, self.rho, self.constants), fields=('k', 'ln_omega', 'wall_distance'))
 
     def _wall_omega(self, mesh, d):
 
@@ -441,7 +604,7 @@ class sst(physics):
                 for a in element:
                     dy[a] = min(dy[a], others.min())
 
-        return wall_nodes, 60.0 * self.nu / (BETA1 * dy[wall_nodes] ** 2)
+        return wall_nodes, 60.0 * self.nu / (self.constants.get('beta1', BETA1) * dy[wall_nodes] ** 2)
 
     def eddyViscosity(self):
 
@@ -455,7 +618,7 @@ class sst(physics):
         if disc.axisymmetric:
             g2 = g2 + 2.0 * (disc.interpolate(np.asarray(model.physics.var['u'].values, dtype=float))[..., 0] / disc.radius) ** 2
         values = [disc.interpolate(np.asarray(self.var[n].values, dtype=float)) for n in ('k', 'ln_omega', 'wall_distance')]
-        law = SSTViscosity(self.mu, self.rho)
+        law = SSTViscosity(self.mu, self.rho, self.constants)
         mu_eff = np.asarray(jax.vmap(law)(jnp.asarray(g2.ravel()), *[jnp.asarray(v.ravel()) for v in values]))
 
         return disc.project(mu_eff.reshape(g2.shape) - self.mu)
@@ -468,6 +631,7 @@ class sst(physics):
         if not self.walls:
             raise ValueError("k-omega SST necesita las paredes: model.physics.turbulence.setWalls(aristas).")
 
+        _warn_if_not_coupled(self, 'SSTViscosity')
         d = wall_distance(model.mesh, self.walls)
         self.var['wall_distance'].updateField(d)
         system.set_dirichlet(layout.dofs('wall_distance')[:, 0], d)
@@ -484,7 +648,8 @@ class sst(physics):
             self.add_convection(system, layout, disc, name, k=self.nu, k_in_residual=False)
 
         axisymmetric = disc.axisymmetric
-        law = cached_law(('k-omega-sst', self.nu, axisymmetric, disc.dim),
-                         lambda: PointwiseLaw(sst_law(self.nu, axisymmetric, disc.dim)))
+        law = cached_law(('k-omega-sst', self.nu, axisymmetric, disc.dim, tuple(sorted(self.constants.items()))),
+                         lambda: PointwiseLaw(sst_law(self.nu, axisymmetric, disc.dim, self.constants)))
         system.add_gradient_law(law, ['k', 'ln_omega', 'u', 'wall_distance'], ['k', 'ln_omega'],
                                 gauss_inputs=disc.radius[..., None] if axisymmetric else None)
+        self._add_transport(system, layout, disc)

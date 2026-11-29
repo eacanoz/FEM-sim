@@ -107,6 +107,8 @@ Hecho cuando: compresible en axisimétrico y 3D con la prueba de empaque isoterm
 
 Hecho cuando: placa y escalón cierran con SST en Q9/T6 y el canal con calor reproduce una correlación.
 
+**Estado: hecho en parte el 2026-11-29.** Hecho: difusividad turbulenta de calor y especies (`setTurbulentTransport`, canal con calor frente a Kader a 4–11 % fuera de la zona amortiguadora, calor = especies a 6e-14), constantes de SA y SST como parámetros (`setConstants`; κ baja y la velocidad central sube 1.55 frente a 1.58 de la ley logarítmica), aviso de `coupleFlow` olvidado, y distancia a pared en aristas cuadráticas (10 veces menos error). Decisión: funciones de pared (cambian la formulación y piden una pared con $y^+$ en la capa logarítmica; el modelo resuelve la subcapa), `f_t2` de SA (ningún caso lo pide) y la distancia a la geometría real del CAD. SST en cuadráticos fuera del canal: sigue sin cerrar (placa Q9: el residuo se queda en `ln ω` y `k` en el arranque de la capa límite; los puntos de quiebre no son la causa, medido); es un trabajo aparte.
+
 ## Bloque 6. Viscoelasticidad
 
 | Punto | Clase | Acción |
