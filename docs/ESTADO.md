@@ -240,6 +240,8 @@ Bloque 4 del plan de limitaciones (2026-11-29): flujo compresible axisimétrico 
 
 Bloque 5 del plan de limitaciones (2026-11-29): transporte turbulento de calor y especies (`setTurbulentTransport`, Pr_t y Sc_t): canal con flujo de calor uniforme frente a Kader (1981), 4.1–11.1 % fuera de la zona amortiguadora con SA y 10.2 % con SST, calor = especies a 6e-14; constantes de SA y SST como parámetros (`setConstants`; κ de 0.41 a 0.37 sube U_c⁺ en 1.55 frente a 1.58 de la ley logarítmica); aviso de `coupleFlow` olvidado; distancia a pared con aristas cuadráticas muestreadas (5.0e-3 a 5.3e-4): `Test/test_turbulence_options.py` (8 pruebas). Placa plana con SST a Re = 10⁶ (`Test/manual/sst_flat_plate.py`, mismos 6150 grados de libertad): con Q4 (40×24) cierra el residuo a 1e-11 en 205 iteraciones, con C_f entre −16 % y −12 % de Schultz–Grunow (malla gruesa); con Q9 (20×12) no cierra en 500: el residuo se queda en 1e-2, solo en `ln ω` y `k`, en unos pocos nodos (x = 0.23 a 0.39, y = 4 a 7·10⁻³: el arranque de la capa límite turbulenta), y C_f pasa de −16 % a +8 %. La hipótesis de los puntos de quiebre (`max`/`min` del modelo) queda descartada: con máximos y mínimos suavizados (anchura relativa 0.01 y 0.05) no cierra y el residuo de `ln ω` empeora (0.15 a 0.24), y con 0.05 el C_f sube a +25 %. Queda sin resolver, como investigación aparte.
 
+Bloque 6 del plan de limitaciones (2026-11-29): entrada con valores explícitos de `b` (`addBC_InflowEdges(values=...)`): un fundido que entra en reposo desarrolla su tensión como el arranque de cortadura simple (τ_xy y N₁ a segundo orden, 7.4 %, 1.9 % y 0.43 % en τ_xy); informe del efecto de la difusión (`ve.diffusionEffect`, igual que dos modelos por separado); aviso de Giesekus fuera de 0 ≤ α ≤ 1/2 y de PTT con ε < 0: `Test/test_viscoelastic_limits.py` (4 pruebas). La validación frente a Alves 2003 y el hinchamiento viscoelástico con superficie libre ya estaban hechos.
+
 Lo que sigue pendiente:
 - `Mesh.setElementShapeFunction` solo registra el tipo de función de forma (se mantiene por compatibilidad con los ejemplos).
 
@@ -384,8 +386,8 @@ Lo que sigue pendiente:
 - La malla del cuaderno (`lc = 0.6` mm) daría cientos de miles de elementos, y aun así sin capa límite; sin funciones de pared hace falta y⁺ ≈ 1.
 
 ### Fluidos (Etapa 17, viscoelástico)
-- `Model(psc=[ff, ve])`, solo con Taylor–Hood, estudios estacionarios y BDF2 (Crank–Nicolson se rechaza). Isotermo, sin superficie
-  libre: el hinchamiento es una estimación de Tanner, no un cálculo.
+- `Model(psc=[ff, ve])`, solo con Taylor–Hood, estudios estacionarios y BDF2 (Crank–Nicolson se rechaza). Isotermo o con `ht`; el hinchamiento
+  real se calcula con `FreeSurface` (la contracción del ejemplo solo estima el de Tanner).
 - **Límites medidos:** canal hasta Wi de pared 128 con 16 elementos (error comprobado, 1e-3); Couette correcto hasta Wi ≈ 32–95, según
   el factor de continuación; cilindro hasta Wi = 1 validado, sin medir más allá; contracción 4:1 (Oldroyd-B, β = 1/9) hasta Wi = 3.5 con h/4, 4.475 con h/8 y **2.425 con h/16** (continuación adaptativa hasta 1/8 del paso): el
   límite baja al refinar, como en la literatura con SUPG (Kaufmann et al., arXiv:2112.06829: 8.27, 2.37 y 1.64 en mallas comparables). Donde converge,

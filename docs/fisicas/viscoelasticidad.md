@@ -120,6 +120,11 @@ polymer.setDiffusion(0.1, where=lambda x, y: ...)    # c ~ 0.01 a 1, opcional: z
 Introduce una pequeña difusión en la ecuación de $\mathbf{b}$, $\kappa = c\,h^2(1/\lambda + \dot\gamma)$, para capturar capas
 delgadas a Wi alto. **Cambia la solución**, así que conviene limitarla a la zona donde hace falta.
 
+Para saber cuánto: `polymer.diffusionEffect(medida)` mide `medida(model)` (una caída de presión, una tensión, un perfil) con la difusión, vuelve a
+resolver el mismo modelo con $c = 0$ desde ese estado y devuelve `{'with', 'without', 'relative', 'converged'}`. El modelo conserva su solución con
+la difusión. Si sin ella no converge (para eso se usa), `without` y `relative` son `None`. En un canal con $c = 1$ el efecto sobre la caída de presión es
+de 8.4e-4, igual que comparando dos modelos por separado.
+
 ### 2.5 Temperatura (no isotermo)
 
 ```python
@@ -184,6 +189,17 @@ polymer.addBC_InflowEdges(inlet, lambda x, y: [[0.0, -2.0 * U_in * y / H**2], [0
 
 El gradiente se da como función de las coordenadas, en la forma $\mathbf{L}(x, y)$ de 2×2. Con un perfil de Poiseuille
 $u = U(1 - y^2)$ en el canal, $\partial u/\partial y$ es la componente `[0][1]`.
+
+Si la entrada **no está desarrollada** (un fundido que entra en reposo, un perfil calculado antes), se dan los valores de $\mathbf{b}$:
+
+```python
+polymer.addBC_InflowEdges(inlet, values=lambda x, y: polymer.developed([[0.0, 0.0], [0.0, 0.0]]))   # entra en reposo
+```
+
+`values(x, y)` da un arreglo `(nc,)` para todos los modos o `(modos, nc)`; se imponen en los vértices de las caras, tal cual (`setWeissenberg` y
+`setTemperatureShift` no los cambian). Un fundido en reposo que entra en un canal desarrolla su tensión a lo largo de él como el arranque de una cortadura
+simple durante el tiempo $x/U(y)$: frente a esa solución exacta, el error de $\tau_{xy}$ y de $N_1$ baja a segundo orden (7.4 %, 1.9 % y 0.43 % en $\tau_{xy}$ con
+20×4, 40×8 y 80×16).
 
 Justificación: la ecuación de $\mathbf{b}$ es **hiperbólica** (el polímero se transporta con el flujo), así que solo hace
 falta el valor en la entrada; el resto se obtiene por transporte.
@@ -289,6 +305,10 @@ Tests en `Test/test_viscoelastic.py` y `Test/test_viscoelastic_thermal.py`:
 
 | Caso | Dónde | Qué comprueba |
 |---|---|---|
+| Entrada en reposo que se desarrolla | `test_viscoelastic_limits.py::test_an_inflow_at_rest_develops_as_the_start_up_of_shear` | $\tau_{xy}$ y $N_1$ frente al arranque de cortadura simple, segundo orden |
+| Entrada con valores explícitos | `test_viscoelastic_limits.py::test_explicit_inflow_values_are_the_developed_state_when_they_are` | Igual que el gradiente a 1e-12; forma comprobada |
+| Informe de la difusión | `test_viscoelastic_limits.py::test_diffusion_effect_report` | Igual que dos modelos por separado; el modelo conserva su solución |
+| Intervalo de los parámetros | `test_viscoelastic_limits.py::test_mode_parameters_are_checked` | Aviso de Giesekus fuera de $0 \le \alpha \le 1/2$ y de PTT con $\varepsilon < 0$ |
 | Tasa de $\mathbf{b}$ = tasa de la conformación | `test_rate_of_b_is_the_rate_of_the_conformation` | Formulación de la raíz |
 | Tangente de Newton | `test_tangent`, `test_tangent_in_a_time_step` | Jacobiano |
 | Couette (exacto) | `test_couette_is_exact` | Flujo homogéneo, solución exacta |
@@ -329,13 +349,14 @@ Ejecución (desde la raíz del proyecto):
 - **Solo Taylor-Hood:** `add_terms` rechaza mallas lineales. La conformación se aproxima con elementos lineales en malla
   cuadrática.
 - **Sin Crank-Nicolson:** el código lanza error si se pide. Usar BDF2 o Euler implícito.
-- **La entrada fija la solución:** el valor de $\mathbf{b}$ en la entrada se toma como flujo homogéneo desarrollado. Si el
+- **La entrada fija la solución:** por defecto el valor de $\mathbf{b}$ en la entrada es el del flujo homogéneo desarrollado. Si el flujo de entrada no está
+  desarrollado, use `values=` (ver 3.2) o una entrada más larga aguas arriba.
   flujo de entrada no está desarrollado, el resultado queda condicionado.
-- **Difusión artificial:** cambia la solución en la zona donde actúa. Verificarla con $c = 0$ cuando sea posible.
-- **Sin superficie libre:** `Example_Viscoelastic_Contraction.py` solo da una **estimación** del hinchamiento del extrudado
-  (método de Tanner); el hinchamiento real necesita superficie libre, que no está en este código.
+- **Difusión artificial:** cambia la solución en la zona donde actúa. `diffusionEffect(medida)` da el efecto sobre cualquier medida resolviendo de nuevo con $c = 0$.
+- **Hinchamiento:** `Example_Viscoelastic_Contraction.py` solo da una estimación (método de Tanner), pero el hinchamiento real se calcula con
+  [superficie libre](superficie_libre.md) sobre un modelo `psc=[ff, ve]` (`Example_Die_Swell.py`: Giesekus $\alpha = 0.2$, $\beta = 1/9$ hasta $Wi = 3$).
 - **Indicador de energía:** es un indicador, no una prueba (ver sección 4).
-- **Modelo de Giesekus restringido:** $0 < \alpha \le 1/2$. Fuera de ese intervalo el modelo no es físicamente aceptable.
+- **Modelo de Giesekus restringido:** $0 \le \alpha \le 1/2$. Fuera de ese intervalo `setModes` avisa (`UserWarning`): el modelo no es físicamente aceptable.
 - **`setSource` es solo para soluciones fabricadas:** un modelo físico no tiene fuente en la ecuación de $\mathbf{b}$.
 - **Temperatura:** la superposición tiempo-temperatura usa el campo `T` del modelo; sin ese campo la física da error.
 - **Ecuación de referencia:** el `ConstRel` del código documenta la forma de Giesekus; las formas PTT se describen en la

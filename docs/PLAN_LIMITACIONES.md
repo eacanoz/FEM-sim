@@ -122,6 +122,8 @@ Hecho cuando: placa y escalón cierran con SST en Q9/T6 y el canal con calor rep
 
 Hecho cuando: contracción 4:1 de Alves con las longitudes de remolino dentro del rango publicado.
 
+**Estado: hecho el 2026-11-29.** Dos puntos del plan estaban desactualizados: la validación frente a Alves 2003 ya estaba hecha (`Test/manual/contraction_alves.py`: con h/16 y Wi ≤ 2, `X_R` a ≤ 0.33 % y `u máx.` a ≤ 0.22 % de las tablas) y el hinchamiento viscoelástico real ya se calcula con `FreeSurface` sobre `ve` (Giesekus hasta Wi = 3). Hecho ahora: entrada con valores explícitos de `b` (`addBC_InflowEdges(values=...)`, frente al arranque de cortadura simple, segundo orden), informe del efecto de la difusión artificial (`diffusionEffect`) y aviso de Giesekus fuera de 0 ≤ α ≤ 1/2 y de PTT con ε < 0. Decisión: solo Taylor–Hood y sin Crank–Nicolson. Límite medido, no resuelto: el Wi máximo de la contracción baja al refinar (3.5, 4.475 y 2.425 con h/4, h/8 y h/16), como en la literatura con SUPG.
+
 ## Bloque 7. Malla móvil y superficie libre estacionaria
 
 | Punto | Clase | Acción |

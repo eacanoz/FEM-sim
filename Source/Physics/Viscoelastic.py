@@ -53,6 +53,8 @@
 # tau_s frozen. An outlet of the flow physics fixes the total normal traction; addBC_OutletEdges of this physics takes the
 # polymer stress out of it, so that the given pressure is the pressure of a developed flow.
 
+import warnings
+
 import numpy as np
 import scipy.sparse as sp
 from scipy.integrate import solve_ivp
@@ -384,6 +386,15 @@ class ve(physics):
         if constitutive not in CONSTITUTIVE:
             raise ValueError(f"Modelo desconocido: {constitutive!r} (use uno de {CONSTITUTIVE}).")
 
+        for mu, lam, alpha in modes:
+            if not (mu >= 0.0 and lam > 0.0):
+                raise ValueError(f"Un modo necesita mu >= 0 y lam > 0; se dio ({mu}, {lam}).")
+            if constitutive == 'giesekus' and not 0.0 <= alpha <= 0.5:
+                warnings.warn(f"Giesekus con alpha = {alpha}: el modelo solo es fisicamente aceptable en 0 <= alpha <= 1/2 (la elongacion y la cortadura "
+                              "dejan de ser monotonas fuera de ese intervalo).", stacklevel=2)
+            if constitutive != 'giesekus' and alpha < 0.0:
+                warnings.warn(f"PTT con epsilon = {alpha}: debe ser positivo (0 es Oldroyd-B).", stacklevel=2)
+
         self.constitutive = constitutive
         self.modes = [(float(mu), float(lam), float(alpha)) for mu, lam, alpha in modes]
         self._set_fields()
@@ -475,23 +486,83 @@ class ve(physics):
 
         return solution.y[:, -1]
 
-    def addBC_InflowEdges(self, edges, gradient, temperature=None):
+    def addBC_InflowEdges(self, edges, gradient=None, temperature=None, values=None):
 
         """Values of b at an inflow: the steady state of the velocity gradient there, gradient(x, y[, z]) -> L (2 x 2, or 3 x 3 in
-        3D). On the vertices of the facets, for each mode. A function that returns zeros gives the rest state. With
-        setTemperatureShift, the relaxation times are those of `temperature` (a number or a function of the coordinates; by default
-        the current T field there)."""
+        3D), that is the developed flow. On the vertices of the facets, for each mode. A function that returns zeros gives the rest state.
+        With setTemperatureShift, the relaxation times are those of `temperature` (a number or a function of the coordinates; by default
+        the current T field there).
+
+        values: instead of the developed state, the b of an inflow that is not developed (a profile computed before, the rest state of a
+        fresh melt): values(x, y[, z]) -> an array (nc,) for every mode, or (modes, nc), as developed() or a previous solution gives. They are
+        given as they are: setWeissenberg and setTemperatureShift do not change them."""
+
+        if values is not None:
+            if gradient is not None:
+                raise ValueError("Dé el gradiente (flujo desarrollado) o los valores de b, no los dos.")
+            nodes, count = self.modelRef._mesh.NL, len(self.modes)
+            for k in self._inflow_vertices(edges):
+                b = np.asarray(values(*nodes[k].coor[:self.dim]), dtype=float)
+                b = np.broadcast_to(b, (count, self.nc)) if b.ndim == 1 else b
+                if b.shape != (count, self.nc):
+                    raise ValueError(f"values debe dar (nc,) = ({self.nc},) o (modos, nc) = ({count}, {self.nc}); dio {b.shape}.")
+                for m in range(count):
+                    nodes[k].BC[f'b{m}'] = self.setDirichletBC(list(b[m]))
+            return
+
+        if gradient is None:
+            raise ValueError("addBC_InflowEdges necesita el gradiente de velocidad (flujo desarrollado) o values.")
 
         self.inflows.append((list(edges), gradient, temperature))
         self._set_inflow(edges, gradient, temperature)
 
-    def _set_inflow(self, edges, gradient, temperature=None):
+    def diffusionEffect(self, measure):
 
-        nodes = self.modelRef._mesh.NL
+        """How much the artificial diffusion (setDiffusion) changes a result: `measure(model)` -> a number or an array (a pressure drop,
+        a stress, a profile) on the current solution, and again after solving the same model with c = 0 from that state. Returns
+        {'with': ..., 'without': ..., 'relative': max |with - without| / max |without|, 'converged': bool}; without c the solution may not exist (that
+        is what the diffusion is for): then 'without' and 'relative' are None. The model keeps its solution with the diffusion."""
+
+        if not self.diffusion:
+            raise ValueError("No hay difusion artificial: setDiffusion(c) con c > 0.")
+
+        model = self.modelRef
+        with_c = np.array(measure(model), dtype=float)
+        saved = {name: np.array(var.values, dtype=float) for name, var in model.physics.var.items()}
+        saved_sol = {key: np.array(value, copy=True) for key, value in model.sol.items()}
+        c, where = self.diffusion, self.diffusion_where
+        self.diffusion, self.diffusion_where = 0.0, None
+
+        try:
+            model.solve()
+            converged = bool(model.nonlinear_converged)
+            without = np.array(measure(model), dtype=float) if converged else None
+        finally:
+            self.diffusion, self.diffusion_where = c, where
+            for name, values in saved.items():
+                model.physics.var[name].updateField(values)
+            model.sol.clear()
+            model.sol.update(saved_sol)
+            model._system_cache = None
+
+        relative = None if without is None else float(np.max(np.abs(with_c - without)) / max(np.max(np.abs(without)), 1e-300))
+
+        return {'with': with_c, 'without': without, 'relative': relative, 'converged': converged}
+
+    def _inflow_vertices(self, edges):
+
+        """The vertices of the facets of an inflow: b is linear in each element, so the midside nodes follow them."""
+
         from Source.Pre_processing.Elements import ELEMENTS, element_type_of
         facet = ELEMENTS[ELEMENTS[element_type_of(self.modelRef._mesh)].facet_element]
         n_vertices = facet.n_nodes - len(facet.linear_subspace) if facet.dim > 0 else 1
-        vertices = sorted({int(n) for edge in edges for n in (list(edge)[:n_vertices] if facet.dim > 1 else (edge[0], edge[-1]))})
+
+        return sorted({int(n) for edge in edges for n in (list(edge)[:n_vertices] if facet.dim > 1 else (edge[0], edge[-1]))})
+
+    def _set_inflow(self, edges, gradient, temperature=None):
+
+        nodes = self.modelRef._mesh.NL
+        vertices = self._inflow_vertices(edges)
 
         T_field = None
         if self.shift is not None and temperature is None:
