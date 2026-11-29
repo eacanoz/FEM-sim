@@ -315,8 +315,6 @@ Ejecución (desde la raíz del proyecto):
 - **Sin axisimétrico:** solo en el plano.
 - **Frente conocido a un volumen de control:** la posición del frente tiene la resolución de la malla; no es un frente
   sub-celda.
-- **Archivo de ejemplo sin confirmar:** `Example_Filling_NonIsothermal.py` está en el repositorio como archivo no
-  rastreado (`??` en git), no commiteado. Su descripción aquí sigue su código actual.
 - **Frente de aire:** el aire se supone que sale libremente (venteo), sin cálculo de la presión del aire ni de las
   burbujas.
 - **Tiro corto:** `solve_pressure` lanza `RuntimeError` si la presión no tiene solución; `fill` corta con `short_shot`

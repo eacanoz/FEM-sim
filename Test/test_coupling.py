@@ -329,13 +329,47 @@ def test_composition_rejects_repeated_physics_and_fields():
     class other_heat(ht):
         part_name = 'heat2'
 
-    model = Model(name='x', dim=1, mesh=mesh, mat=material('X', k=1, rho=1, Cp=1), psc=[ht, other_heat])
     try:
-        model.physics.var
+        Model(name='x', dim=1, mesh=mesh, mat=material('X', k=1, rho=1, Cp=1), psc=[ht, other_heat])
     except ValueError as error:
         assert "'T'" in str(error)
     else:
-        raise AssertionError("expected ValueError for a repeated variable")
+        raise AssertionError("expected ValueError for a repeated variable at construction")
+
+
+def test_ambiguous_attributes_are_refused_and_heat_source_has_a_setter():
+    mesh = Mesh()
+    mesh.Generate_Mesh(1, 1.0, 4, ElementType.line)
+    mesh.setElementShapeFunction(ShapeFunctionType.linear)
+    model = Model(name='x', dim=1, mesh=mesh, mat=material('X', k=1, rho=1, Cp=1), psc=[ht, mt])
+
+    # `F_const` exists in both parts: reading it on the combination is ambiguous, on the part it is fine
+    try:
+        model.physics.F_const
+    except AttributeError as error:
+        assert "heat" in str(error) and "mass" in str(error)
+    else:
+        raise AssertionError("expected AttributeError for an attribute shared by several parts")
+
+    model.physics.heat.setSource(7.0)
+    assert model.physics.heat.F_const == 7.0
+    assert not hasattr(model.physics.heat, 'Pe')
+
+
+def test_darcy_viscosity_must_be_a_number():
+    from Source.Physics.Darcy import darcy
+    mesh = Mesh()
+    mesh.Generate_Mesh(1, 1.0, 4, ElementType.line)
+    mesh.setElementShapeFunction(ShapeFunctionType.linear)
+    model = Model(name='d', dim=1, mesh=mesh, mat=material('X', k=1, rho=1, Cp=1), psc=darcy)
+    model.physics.setViscosity(2e-3)
+    assert model.physics.mu == 2e-3
+    try:
+        model.physics.setViscosity(lambda x: 1.0)
+    except TypeError as error:
+        assert "numero" in str(error)
+    else:
+        raise AssertionError("expected TypeError for a function viscosity")
 
 
 def test_reaction_errors():
@@ -378,7 +412,8 @@ if __name__ == "__main__":
              test_jacobian_with_heat_species_cross_blocks_matches_finite_differences,
              test_species_alone_and_inside_the_composition_agree_for_isothermal_kinetics,
              test_composition_delegation_and_errors, test_composition_rejects_repeated_physics_and_fields,
-             test_reaction_errors]
+             test_reaction_errors, test_ambiguous_attributes_are_refused_and_heat_source_has_a_setter,
+             test_darcy_viscosity_must_be_a_number]
     failed = 0
     for t in tests:
         try:

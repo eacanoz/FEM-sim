@@ -2,7 +2,6 @@ import time
 
 import numpy as np
 import scipy.sparse as sp
-import scipy.sparse.linalg as spla
 
 from Source.Simulation.DirectSolver import FactorizedSolver, _same_sparse
 from Source.Simulation.IterativeSolver import IterativeSolver, build_preconditioner, saddle_point_preconditioner

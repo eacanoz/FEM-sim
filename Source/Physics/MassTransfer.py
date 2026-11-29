@@ -4,7 +4,7 @@
 # Blog: ---
 # +++++++++++++++++++++++++++++++++++++++++++++++
 
-# Class Definition for Heat transfer physics
+# Class Definition for Mass transfer (chemical species transport) physics
 
 import numpy as np
 
@@ -92,8 +92,6 @@ class mt(physics):
         self.M_const = 1
 
         self.ChemSpecies = []
-
-        self.Pe = 1
 
         self.Diffusivities = {}
         self.diffusivity_inputs = {}   # species -> field names of a D(fields) law, see setDiffusivity

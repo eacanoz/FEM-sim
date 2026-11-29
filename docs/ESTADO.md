@@ -225,11 +225,13 @@ Se eliminó el código muerto y los imports sin uso (`Source/` pasó de 3463 a 2
 - `Mesh.py`: `generate1DMesh`. `BasisFunctions.py`: `addStab`.
 - Imports sin uso en todos los módulos (`numba`, `joblib`, `progress`, `numdifftools`, `scipy.linalg`, ...).
 
+Bloque 0 del plan de limitaciones (2026-11-29, `docs/PLAN_LIMITACIONES.md`): `ht.Pe` y `mt.Pe` eliminados (no se usaban), `ht.setSource`,
+cabecera de `MassTransfer`, `Darcy.setViscosity` con `TypeError` claro, `Mesh.checkBoundaries` con error explícito fuera de 1D, imports sin uso
+de `MoldFilling` y `Solvers` quitados, scripts exploratorios movidos a `Test/manual/`, campos repetidos detectados al construir `CoupledPhysics`
+y atributos homónimos entre partes rechazados (`Test/test_coupling.py`, 14 pruebas).
+
 Lo que sigue pendiente:
-- `Mesh.checkBoundaries` usa `EpP`, que solo se fija para elementos `line` (la usa `oswald_Hernandez_9_1.py`).
 - `Mesh.setElementShapeFunction` solo registra el tipo de función de forma (se mantiene por compatibilidad con los ejemplos).
-- Los archivos `test_ilu.py`, `test_lagrange.py`, `test_lambda.py`, `test_pardiso.py` y `testNumDiffTools.py` son
-  scripts exploratorios, no pruebas automáticas.
 
 ### Acoplamiento calor-masa
 - Operativo con `Model(psc=[ht, mt])`: Arrhenius con la T del campo, calor de reacción `dH`, y coeficientes de difusión que

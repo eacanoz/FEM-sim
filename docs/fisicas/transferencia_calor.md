@@ -312,10 +312,6 @@ Ejecución de los tests (desde la raíz del proyecto):
 
 ## 7. Limitaciones y puntos a revisar
 
-- **Atributo `Pe`:** se calcula en el constructor con `self.vel = 1.0`, así que no refleja la velocidad real que se
-  configure después con `setVelocity`. No es fiable como número de Péclet de la simulación.
-- **`F_const` (fuente):** está fijada a `0` en el constructor. `ht` no tiene un método `setSource` (a diferencia de `mt`):
-  la fuente se asigna escribiendo el atributo `heat.F_const` (número o función de las coordenadas). Es un atributo
-  público pero no está documentado como API; conviene confirmarlo antes de usarlo en un caso de validación.
+- **Fuente:** se asigna con `heat.setSource(valor)` (número o función de las coordenadas). El atributo `Pe` se eliminó: nunca se usaba y no podía dar un Péclet real sin longitud característica.
 - **Unidades:** el modelo no impone unidades; son responsabilidad del usuario. Solo la radiación convierte a Kelvin.
 - **Condiciones por nodo vs. por arista:** en 2D conviene usar las variantes `*Edges`; los métodos por id son para 1D.

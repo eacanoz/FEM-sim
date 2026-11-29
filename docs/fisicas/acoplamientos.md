@@ -133,8 +133,8 @@ No se han ejecutado en esta documentación; las afirmaciones se han contrastado 
 ## 7. Limitaciones
 
 - **Sin acoplamiento automático entre físicas.** Las partes se acoplan porque comparten nombres de campo. Si dos partes usan el mismo campo con significados distintos, el modelo no lo detecta.
-- **Orden de resolución de atributos.** Si dos partes tienen un atributo con el mismo nombre, la búsqueda del conjunto devuelve la primera de `psc`. Para evitar sorpresas, fijar siempre el atributo en la parte concreta.
+- **Atributos ambiguos.** Si dos partes tienen un atributo (no un método) con el mismo nombre, leerlo en el conjunto da `AttributeError`; hay que leerlo en la parte (`model.physics.heat.F_const`). Los métodos se buscan en orden de `psc`.
 - **`setVelocity` y `setStabilization` no pasan por la parte de flujo.** La parte de flujo calcula su propia velocidad y su propia estabilización. Por eso `model.physics.setVelocity('u')` no tiene efecto sobre ella.
 - **Partes de la misma clase.** Hay que darles `part_name` distintos.
-- **La detección de campos repetidos es diferida.** El `ValueError` aparece al leer `var`, no al construir el `Model`.
+- **Campos repetidos:** el `ValueError` aparece al construir el `Model`.
 - **Sin acoplamiento de superficie libre.** `FreeSurface` no es una parte: se documentará aparte.

@@ -37,8 +37,6 @@ class physics:
 
         self.vel = 1.0  # Velocity: a number in 1D, a vector in 2D
 
-        self.Pe = 0  # Peclet number
-
         self.facet_bcs = []  # Newton/Neumann conditions on boundary facets: dicts with 'type', 'field', 'facets', ...
 
     def fields(self):

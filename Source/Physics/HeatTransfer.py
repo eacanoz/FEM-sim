@@ -45,10 +45,14 @@ class ht(physics):
         self.M_const = self.mat.rho * self.mat.Cp
         self.F_const = 0
 
-        self.Pe = self.mat.rho * self.mat.Cp * self.vel / self.mat.k
-
         self.conductivity_law = None  # k(T), see setConductivityLaw
         self.conductivity_inputs = ('T',)
+
+    def setSource(self, value):
+
+        """Volumetric heat source [W/m3]: a number or a function of the coordinates."""
+
+        self.F_const = value
 
     def setConductivityLaw(self, k_of_T, depends_on=('T',)):
 

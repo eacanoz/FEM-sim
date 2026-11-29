@@ -255,7 +255,7 @@ Ejecución (desde la raíz del proyecto):
 
 - **Elementos lineales en la presión** (`ShapeFunctionType.linear`); no hay variante cuadrática en esta física.
 - **Sin estabilización propia:** la presión de Darcy es escalar y no sufre el problema de inf-sup del flujo de Stokes.
-- **`setViscosity` convierte el valor con `float`:** la viscosidad debe ser un número (no función).
+- **`setViscosity` solo admite un número:** una función o un arreglo da `TypeError` (la viscosidad es constante en la resolución).
 - **Sin ley de permeabilidad dependiente de la presión ni de la deformación:** $\kappa$ es fijo en la resolución.
 - **Velocidad nodal por proyección:** `velocity(at='nodes')` es una proyección L², exacta para presión lineal, pero
   no garantiza conservación de masa local en la representación nodal.

@@ -489,6 +489,11 @@ class Mesh:
 
     def checkBoundaries(self):
 
+        """Ids of the nodes that belong to fewer than `EpP` elements (boundary nodes of a mesh made with `Generate_Mesh`)."""
+
+        if not hasattr(self, 'EpP'):
+            raise NotImplementedError("checkBoundaries solo existe para mallas 1D de Generate_Mesh; use los grupos de frontera de la malla.")
+
         boundaries = []
 
         for node in self.NL:

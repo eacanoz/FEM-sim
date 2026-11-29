@@ -22,7 +22,6 @@ from Source.Physics.Physics import physics
 from Source.Physics.Rheology import ViscosityLaw
 from Source.Primals.Scalar import scalarField
 from Source.enums import ShapeFunctionType
-from Source.logger_config import sim_logger
 
 
 class Phase(physics):

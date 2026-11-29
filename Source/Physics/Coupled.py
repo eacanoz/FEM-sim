@@ -9,8 +9,8 @@ fields of the other physics (a reaction rate on the temperature, a heat source o
     model.physics.addBC_Concentration(0, 'A', 1.0)      # delegated to the mass part
     model.physics.heat.Convection = True                # attributes are set on the part
 
-Methods and attributes that the combined physics does not define are looked up in its parts, in
-order. Assigning an attribute that belongs to a part is refused: it must be set on the part
+Methods that the combined physics does not define are looked up in its parts, in order (the first
+one wins). A plain attribute that several parts have is ambiguous and refused: read it on the part. Assigning an attribute that belongs to a part is refused: it must be set on the part
 (model.physics.heat, model.physics.mass), otherwise the value would never reach the physics.
 """
 
@@ -36,6 +36,8 @@ class CoupledPhysics(physics):
                 raise ValueError(f"La fisica '{name}' aparece dos veces.")
 
             self.parts[name] = cls(model)
+
+        self.var  # repeated fields are refused here, not when they are first read
 
     @property
     def physics_description(self):
@@ -126,9 +128,14 @@ class CoupledPhysics(physics):
         if name in self.parts:
             return self.parts[name]
 
-        for part in self.parts.values():
-            if hasattr(part, name):
-                return getattr(part, name)
+        owners = [part for part in self.parts.values() if hasattr(part, name)]
+
+        if len(owners) > 1 and any(not callable(getattr(part, name)) for part in owners):
+            names = [n for n, part in self.parts.items() if part in owners]
+            raise AttributeError(f"El atributo '{name}' existe en varias partes {names}: use model.physics.<parte>.{name}.")
+
+        if owners:
+            return getattr(owners[0], name)
 
         raise AttributeError(f"'{type(self).__name__}' no tiene el atributo '{name}'.")
 

@@ -291,7 +291,5 @@ Ejecución (desde la raíz del proyecto):
 - **Orden de reacción truncado:** las concentraciones menores que $10^{-12}$ se fijan a ese valor antes de elevarlas
   a un orden no entero. Un reactivo casi agotado no puede llegar a negativo, pero se pierde derivada.
 - **Calor de reacción:** solo sale a la física de calor del mismo modelo, y solo si el campo de temperatura se da por nombre.
-- **Comentario de cabecera:** el archivo dice "Class Definition for Heat transfer physics" en su cabecera, pero la clase es
-  de transporte de especies. Es un error de copia del comentario, no afecta al código.
 - **Signos de la transferencia:** los métodos `addBC_FluxEdges` y `addBC_MassTransferEdges` usan la convención de flujo
   saliente. Un valor negativo mete la especie en el dominio.

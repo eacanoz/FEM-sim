@@ -52,7 +52,12 @@ class darcy(physics):
         self.kappa = kappa
 
     def setViscosity(self, mu):
-        self.mu = float(mu)
+        """Dynamic viscosity [Pa s]: a number (it is constant in the solve)."""
+
+        try:
+            self.mu = float(mu)
+        except (TypeError, ValueError):
+            raise TypeError("La viscosidad de Darcy debe ser un numero (no una funcion ni un arreglo).") from None
 
     def setGravity(self, g, rho=None):
 
