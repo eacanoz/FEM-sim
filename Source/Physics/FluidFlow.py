@@ -187,13 +187,11 @@ class ff(physics):
         rho_ref (its order, for the conditioning): (1 / rho_ref) [d rho / dt + div(rho u)] = 0, so that the mass is balanced exactly; the
         time derivative enters through the step (BDF2 or implicit Euler), which is what makes a packing pressure. The viscous stress gets
         -2/3 mu div(u) I. compression_heating: the source beta T Dp/Dt of the temperature (beta = -d ln rho / dT, T absolute). The
-        inertia and rho Cp of the heat keep the density of the material. Taylor-Hood only (the PSPG of equal order assumes div u = 0).
-        None makes the flow incompressible again."""
+        inertia and rho Cp of the heat keep the density of the material. Taylor-Hood only (the PSPG of equal order assumes div u = 0). Plane, axisymmetric
+        (div u carries u_r / r and the radial equation the hoop term -2/3 mu div u / r) and 3D. None makes the flow incompressible again."""
 
         if law is not None and not self.taylor_hood:
             raise ValueError("El flujo compresible necesita Taylor-Hood: una malla cuadratica (order=2).")
-        if law is not None and getattr(self.modelRef, 'axisymmetric', False):
-            raise ValueError("El flujo compresible esta validado solo en el plano (div u axisimetrico lleva u_r / r).")
         self.density_law = law
         self.density_options = {'temperature': temperature if T is None else None, 'ambient': float(ambient), 'T': T,
                                 'heating': bool(compression_heating)}
@@ -236,13 +234,16 @@ class ff(physics):
         if linearization not in ('newton', 'picard'):
             raise ValueError(f"Linealizacion desconocida: {linearization!r} (use 'newton' o 'picard').")
         if on and not np.all(np.asarray(self.rho) > 0):
-            raise ValueError("Navier-Stokes necesita una densidad positiva (material rho o setDensity).")
+            raise ValueError(f"Navier-Stokes necesita una densidad positiva y el flujo tiene rho = {np.asarray(self.rho).min():g} (el valor por defecto "
+                             "sin dato es 0, sin inercia). Dela en el material, material('X', miu=..., rho=...), o con setDensity(rho).")
 
         self.inertia = bool(on)
         self.linearization = linearization
 
     def setVelocity(self, v):
-        raise AttributeError("La velocidad de 'ff' es una incognita: use condiciones de contorno (addBC_Velocity...).")
+        raise AttributeError("La velocidad de 'ff' es una incognita, no un dato: impongala con addBC_Velocity, addBC_VelocityEdges o "
+                             "addBC_NoSlipEdges. Para que el calor o una especie se convecten con este flujo, ponga la velocidad en esa fisica: "
+                             "model.physics.heat.setVelocity('u') (o el nombre del campo de velocidad).")
 
     def setGradDiv(self, gamma):
 
@@ -765,11 +766,12 @@ class ff(physics):
 
 
 
-def compressible_law(density, ambient, rho_ref, thermal, T_fixed, heating, dim=2):
+def compressible_law(density, ambient, rho_ref, thermal, T_fixed, heating, dim=2, axisymmetric=False):
 
     """Pointwise law of the compressible terms for GradientLawTerm. Inputs: p, grad p (d), u (d), grad u (d^2) [, T, grad T (d)], then the
-    data p_t, T_t, mu. Outputs: for p a source (1) and a flux (d); for u a source (d) and a flux (d^2); with heating, for T a source and a
-    flux (d). d = dim (2 or 3)."""
+    data p_t, T_t, mu [, r]. Outputs: for p a source (1) and a flux (d); for u a source (d) and a flux (d^2); with heating, for T a source and a
+    flux (d). d = dim (2 or 3). axisymmetric (x = r): div u = trace(grad u) + u_r / r, and the hoop stress -2/3 mu div u enters the radial
+    equation as a source, -2/3 mu div u / r."""
 
     import jax
     import jax.numpy as jnp
@@ -785,13 +787,15 @@ def compressible_law(density, ambient, rho_ref, thermal, T_fixed, heating, dim=2
         else:
             T, gT, data = T_fixed, jnp.zeros(d), w[i_T:]
         p_t, T_t, mu = data[0], data[1], data[2]
+        r = data[3] if axisymmetric else 1.0
         P = p + ambient
         rho = rho_of(P, T)
         rho_p = jax.grad(rho_of, 0)(P, T)
         rho_T = jax.grad(rho_of, 1)(P, T) if thermal else 0.0
-        div = jnp.trace(L)
+        div = jnp.trace(L) + (u[0] / r if axisymmetric else 0.0)
         source = (rho_p * (p_t + u @ gp) + rho_T * (T_t + u @ gT) + (rho - rho_ref) * div) / rho_ref
-        out = [jnp.array([source]), jnp.zeros(d), jnp.zeros(d), (-2.0 / 3.0 * mu * div * jnp.eye(d)).ravel()]
+        hoop = jnp.zeros(d).at[0].set(-2.0 / 3.0 * mu * div / r) if axisymmetric else jnp.zeros(d)
+        out = [jnp.array([source]), jnp.zeros(d), hoop, (-2.0 / 3.0 * mu * div * jnp.eye(d)).ravel()]
         if heating:
             beta = -rho_T / rho
             out += [jnp.array([-beta * (T + 273.15) * (p_t + u @ gp)]), jnp.zeros(d)]
@@ -820,9 +824,11 @@ class CompressibleTerm:
         if not rho_ref > 0:
             raise ValueError("El flujo compresible necesita la densidad de referencia del material (rho).")
         dim = system.disc.dim
-        key = ('compressible', flow.density_law, options['ambient'], rho_ref, thermal, options['T'], heating, dim)
+        self.axisymmetric = system.disc.axisymmetric
+        key = ('compressible', flow.density_law, options['ambient'], rho_ref, thermal, options['T'], heating, dim, self.axisymmetric)
         law = cached_law(key, lambda: PointwiseLaw(compressible_law(flow.density_law, options['ambient'], rho_ref, thermal,
-                                                                    0.0 if options['T'] is None else float(options['T']), heating, dim)))
+                                                                    0.0 if options['T'] is None else float(options['T']), heating, dim,
+                                                                    self.axisymmetric)))
         inputs = ['p', 'u'] + ([self.temperature] if thermal else [])
         outputs = ['p', 'u'] + ([self.temperature] if heating else [])
         self.term = GradientLawTerm(system, law, inputs, outputs)
@@ -842,7 +848,8 @@ class CompressibleTerm:
                 T_t = disc.interpolate(np.asarray(rate[self.temperature], dtype=float).reshape(-1))
         flow_term = next((t for t in system._terms if isinstance(t, FlowTerm)), None)
         mu = ops.at_gauss(disc, self.flow.mu) if flow_term is None else flow_term.viscosity(x, False)[0]
-        self.term.gauss_inputs = np.stack([p_t, T_t, np.broadcast_to(mu, shape)], axis=-1)
+        data = [p_t, T_t, np.broadcast_to(mu, shape)] + ([disc.radius] if self.axisymmetric else [])
+        self.term.gauss_inputs = np.stack(data, axis=-1)
         R, J = self.term.contribution(x, tangent)
         if tangent and time is not None and not time.get('old_level', False):
             J = J + self._time_tangent(x, time)
@@ -860,12 +867,17 @@ class CompressibleTerm:
         _, _, _, dg2 = flow_term._strain(u, G, True)
         _, mu_g2, mu_F = flow_term.viscosity(x, True)
         div = np.einsum('egaa->eg', G)
+        divN = disc.B
+        if self.axisymmetric:                                # div u = ... + u_r / r, and the radial test function carries N / r
+            div = div + u[..., 0] / disc.radius
+            divN = disc.B.copy()
+            divN[..., 0] += disc.hoop
         c = -2.0 / 3.0 * disc.detJw * div
         ru = layout.element_dofs(disc.conn, 'u')
-        K = np.einsum('eg,eg,egjc,egia->eiajc', c, mu_g2, dg2, disc.B).reshape(nel, nne * dim, nne * dim)
+        K = np.einsum('eg,eg,egjc,egia->eiajc', c, mu_g2, dg2, divN).reshape(nel, nne * dim, nne * dim)
         J = layout.scatter_matrix(K, ru, ru)
         for k, name in enumerate(flow_term.fields):
-            KF = np.einsum('eg,eg,gj,egia->eiaj', c, mu_F[..., k], disc.N, disc.B).reshape(nel, nne * dim, nne)
+            KF = np.einsum('eg,eg,gj,egia->eiaj', c, mu_F[..., k], disc.N, divN).reshape(nel, nne * dim, nne)
             J = J + layout.scatter_matrix(KF, ru, layout.element_dofs(disc.conn, name))
         return J
 

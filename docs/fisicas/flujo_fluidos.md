@@ -359,9 +359,9 @@ Ejecución (desde la raíz del proyecto):
   `addBC_*` (ver sección 3). El método lanza un error si se llama.
 - **`Stab` por defecto es `'PSPG'`**, pero con Taylor-Hood se anula automáticamente. Llamar a `setStabilization('PSPG')`
   sobre malla cuadrática da error.
-- **Compresible:** solo con Taylor-Hood y en plano. Usa un $\rho_\text{ref}$ de escala para el acondicionamiento; no
+- **Compresible:** solo con Taylor-Hood (plano, axisimétrico y 3D). Usa un $\rho_\text{ref}$ de escala para el acondicionamiento; no
   cambia la física si está bien escalado.
 - **Atributo `rho` = 0 por defecto:** sin densidad no hay inercia (`setInertia` lo rechaza) ni término transitorio.
-- **SUPG/PSPG y tau:** $\tau$ se mantiene constante en la tangente (práctica habitual), lo que puede hacer la convergencia
-  de Newton algo más lenta en casos muy convectivos.
+- **SUPG/PSPG y tau:** $\tau$ se mantiene constante en la tangente (práctica habitual). Medido en la cavidad con tapa, desde reposo y
+  con Newton simple, 16×16, igual orden y Taylor-Hood: 4, 6 y 9 a 10 iteraciones a $Re$ = 10, 100 y 400. No hace falta la tangente completa.
 - **Unidades:** el modelo no impone unidades. La presión de salida y las tracciones son las que se den en Pa.

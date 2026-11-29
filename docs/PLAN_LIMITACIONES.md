@@ -77,7 +77,7 @@ Hecho cuando: Darcy cuadrático con orden de convergencia medido y `κ(p)` valid
 
 Hecho cuando: el ajuste se prueba con datos medidos (no sintéticos) del PEAD o iPP del usuario, y el calor latente de Tait/cristalización está en un solo sitio.
 
-**Estado: hecho en parte el 2026-11-29.** Hecho con las hojas de datos del usuario (8 curvas de viscosidad y un pVT, `Test/data/fichas/`, todos termoplásticos de moldeo, sin PEAD de soplado ni DSC): intervalos por *bootstrap* (cobertura medida 92 % para 90 %), avisos de identificabilidad, `gamma_min_for` (el valor por defecto sigue siendo 0: decisión), aviso por debajo de T* y aviso de presión absoluta con `D3`. Se confirmó que `fit_tait` reproduce el JSON del PP 30 GFC K1079. Pendiente: deslizamiento en paredes oblicuas (`u·n = 0` en normal arbitraria), calor latente del Tait unificado con `Crystallization.py`, arranque automático desde newtoniano, fijar `D2` con `Tg` (no hay Tg en estas hojas), perfil de verosimilitud, `α`/`ε` solo con cortadura y espectro (faltan reometría oscilatoria y DSC del material).
+**Estado: hecho el 2026-11-29 salvo lo que necesita datos.** Hecho con las hojas de datos del usuario (8 curvas de viscosidad y un pVT, `Test/data/fichas/`, todos termoplásticos de moldeo, sin PEAD de soplado ni DSC): intervalos por *bootstrap* (cobertura medida 92 % para 90 %), avisos de identificabilidad, `gamma_min_for` (el valor por defecto sigue siendo 0: decisión), aviso por debajo de T* y aviso de presión absoluta con `D3`. Se confirmó que `fit_tait` reproduce el JSON del PP 30 GFC K1079. También hecho: deslizamiento y simetría en paredes de cualquier dirección (`System.tie_dofs`, exacto a 1e-14 en 2D y 3D). Medido y dejado como decisión: el arranque automático desde newtoniano no ayuda (32–47 iteraciones frente a 31) y el calor latente del Tait ya comparte la X con la densidad en Hele-Shaw y en el soplado. Pendiente, por falta de datos: fijar `D2` con `Tg` (no hay Tg en estas hojas), perfil de verosimilitud, `α`/`ε` solo con cortadura y espectro (faltan reometría oscilatoria y DSC del material).
 
 ## Bloque 4. Flujo de Stokes y Navier–Stokes
 
@@ -89,6 +89,8 @@ Hecho cuando: el ajuste se prueba con datos medidos (no sintéticos) del PEAD o 
 | `setGradDiv` costó precisión en Kovasznay (balance de energía del codo) | hueco | revisar si se puede calibrar γ automáticamente |
 
 Hecho cuando: compresible en axisimétrico y 3D con la prueba de empaque isotermo del 2D reproducida.
+
+**Estado: hecho el 2026-11-29.** El 3D compresible ya funcionaba (`test_3d_polymer.py`); faltaba el axisimétrico: `div u` lleva `u_r/r` y la ecuación radial el término de aro `-2/3 μ div u / r` (también en la tangente de la viscosidad). Reproducido el 2D: tubo estacionario frente a la lubricación de Hagen–Poiseuille (3.7e-5 de `p_in`), empaque frente a la serie de difusión con `D = R²/(8 μ κ)` (2e-3 al inicio, 2e-5 al final), densidad constante = grad-div (1e-15) y tangente frente a diferencias finitas. τ congelada: medida, Newton converge en 4, 6 y 9 a 10 iteraciones a Re = 10, 100 y 400 desde reposo: no es una limitación. `setGradDiv` automático: decisión (sigue opcional, el costo en precisión está medido); mensajes de `setVelocity` y de la densidad nula ahora dicen qué hacer.
 
 ## Bloque 5. Turbulencia (pausa de `PLAN_ETAPA17.md`)
 
