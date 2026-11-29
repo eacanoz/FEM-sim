@@ -242,6 +242,10 @@ Los tests de la física están en `Test/test_fluids_foundation.py` (etapa 9 del 
 | Darcy 2D con presión lineal, tensor y gravedad | `test_darcy_2d_linear_pressure_with_tensor_permeability_and_gravity` | Presión lineal exacta; permeabilidad tensorial; $\rho\mathbf{g}$ |
 | Inyección y hidrostática | `test_darcy_injection_and_hydrostatics` | Condición de flujo normal impuesto y reposo hidrostático |
 | Transporte convectado por Darcy | `test_darcy_velocity_convects_heat_and_species` | La velocidad en puntos de Gauss equivale a una velocidad constante equivalente |
+| Presión cuadrática | `test_quadratic_pressure_gains_one_order` | T3/Q4 orden 2 y T6/Q9 orden 3.8 en la presión; velocidad L2 de orden 1 y 2 |
+| $\kappa(p)$ | `test_permeability_law_against_the_exact_1d_solution` | Transformada de Kirchhoff 1D exacta ($\kappa = \kappa_0 e^{ap}$): Q4 orden 4, T3 orden 1.7 |
+| $\kappa(p)$ con gravedad y ley constante | `test_permeability_law_in_a_hydrostatic_column_and_with_a_constant_law` | Hidrostática sin flujo con $\kappa(p)$; ley constante = sin ley (1e-9) |
+| Caudal conservativo | `test_outflow_is_conservative_where_the_nodal_velocity_is_not` | `outflow` exacto a 1e-12 en T3, T6, Q4 y Q9; el trapecio de la velocidad nodal pierde hasta 5 % |
 
 Ejecución (desde la raíz del proyecto):
 
@@ -253,12 +257,18 @@ Ejecución (desde la raíz del proyecto):
 
 ## 7. Limitaciones y puntos a revisar
 
-- **Elementos lineales en la presión** (`ShapeFunctionType.linear`); no hay variante cuadrática en esta física.
+- **Elementos cuadráticos (T6, Q9 probados)** ya funcionan: `generate2DMesh(..., order=2)` da presión exacta para un campo cuadrático y
+  orden de convergencia una unidad mayor (el tipo `ShapeFunctionType.linear` del campo es solo una etiqueta).
 - **Sin estabilización propia:** la presión de Darcy es escalar y no sufre el problema de inf-sup del flujo de Stokes.
 - **`setViscosity` solo admite un número:** una función o un arreglo da `TypeError` (la viscosidad es constante en la resolución).
-- **Sin ley de permeabilidad dependiente de la presión ni de la deformación:** $\kappa$ es fijo en la resolución.
+- **$\kappa(p)$:** `flow.physics.setPermeabilityLaw(lambda p: 1e-12 * jnp.exp(-3e-8 * p))` (jax, isotropa, Newton con tangente exacta;
+  `ProblemType.nonlinear`). No se combina con un tensor (error). **Sin $\kappa(\text{deformación})$:** necesita acoplar un campo de
+  desplazamiento y es una decisión de modelo, no de esta física.
 - **Velocidad nodal por proyección:** `velocity(at='nodes')` es una proyección L², exacta para presión lineal, pero
-  no garantiza conservación de masa local en la representación nodal.
+  no conserva la masa: integrada a lo largo de una frontera pierde entre 0.4 % y 5 % del caudal. Para balances use
+  `flow.physics.outflow(aristas)`, que sale del residuo de Galerkin y es exacto a redondeo en una frontera de presión fija
+  (régimen estacionario; los nodos no deben compartir faceta con una frontera de velocidad impuesta). No hay recuperación de tipo
+  Raviart–Thomas: ningún postproceso la pide.
 - **Convención de signos del caudal en el ejemplo:** el ejemplo suma los flujos salientes de entrada y de salida, que
   deben dar cero. El caudal de entrada sale negativo, así que conviene tenerlo en cuenta en un postproceso propio.
 - **Sin interfaz explícita de unidades:** el modelo no comprueba unidades; $\kappa$ en m² y $\mu$ en Pa·s son

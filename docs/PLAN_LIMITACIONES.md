@@ -61,6 +61,8 @@ Hecho cuando: tensor de difusión y `ρ Cp(T)` con prueba exacta, y el truncado 
 
 Hecho cuando: Darcy cuadrático con orden de convergencia medido y `κ(p)` validada contra la solución 1D.
 
+**Estado: hecho el 2026-11-29.** La presión cuadrática no era un hueco: T6/Q9 ya funcionaban (el tipo del campo es una etiqueta); se añadió la prueba de orden. `κ(p)` es isotropa (`setPermeabilityLaw`); `κ(deformación)` queda como decisión (necesita acoplar un desplazamiento). La velocidad nodal sí pierde masa (0.4 a 5 %), pero en vez de Raviart–Thomas se dio `outflow(aristas)`, exacto desde el residuo de Galerkin; la recuperación completa queda como decisión hasta que un postproceso la pida.
+
 ## Bloque 3. Reología y ajuste de parámetros
 
 | Punto | Clase | Acción |
