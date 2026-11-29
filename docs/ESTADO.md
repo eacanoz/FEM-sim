@@ -230,6 +230,8 @@ cabecera de `MassTransfer`, `Darcy.setViscosity` con `TypeError` claro, `Mesh.ch
 de `MoldFilling` y `Solvers` quitados, scripts exploratorios movidos a `Test/manual/`, campos repetidos detectados al construir `CoupledPhysics`
 y atributos homónimos entre partes rechazados (`Test/test_coupling.py`, 14 pruebas).
 
+Bloque 1 del plan de limitaciones (2026-11-29): tensor de difusión constante por especie (`mt.setDiffusivity('A', D)`, orden 2), suelo suave de la reacción (`0.5(c + sqrt(c² + 4ε²))`, tangente nunca nula) y `ht.setHeatCapacityLaw` (ρCp(T) transitorio y convectivo, frente a método de líneas y `solve_bvp`): `Test/test_transport_extensions.py` (11 pruebas).
+
 Lo que sigue pendiente:
 - `Mesh.setElementShapeFunction` solo registra el tipo de función de forma (se mantiene por compatibilidad con los ejemplos).
 

@@ -49,6 +49,8 @@ Hecho cuando: `run_tests.py` pasa, y las secciones 7 de calor, masa, Darcy y aco
 
 Hecho cuando: tensor de difusión y `ρ Cp(T)` con prueba exacta, y el truncado ya no pierde la tangente.
 
+**Estado: hecho el 2026-11-29.** Quedan fuera, como decisión: velocidad por especie (no hay caso que la pida), captura de choques, y `ρ Cp(T)` con SUPG o con velocidad de un campo de flujo (se rechaza con error). El tensor es constante, no depende de la posición.
+
 ## Bloque 2. Darcy
 
 | Punto | Clase | Acción |

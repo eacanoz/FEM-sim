@@ -285,11 +285,10 @@ Ejecución (desde la raíz del proyecto):
 
 ## 7. Limitaciones y puntos a revisar
 
-- **Una difusividad por especie:** no hay tensor de difusión en `mt`; para anisotropía habría que extender la física.
+- **Tensor de difusión constante:** `setDiffusivity('A', D)` acepta una matriz simétrica definida positiva (dim×dim), constante, sin `depends_on`. No hay tensor que dependa de la posición o de otros campos. Con SUPG, el parámetro usa la difusividad a lo largo de la línea de corriente `v·D·v/|v|²`; con SUPG en elementos cuadráticos se rechaza (el residuo no sería consistente). Prueba: `Test/test_transport_extensions.py` (orden 2 con solución manufacturada).
 - **Velocidad obligatoria para convección:** sin `setVelocity` la especie solo difunde y reacciona.
 - **Todas las especies usan el mismo modelo de convección** (la velocidad del modelo), no hay velocidades distintas por especie.
-- **Orden de reacción truncado:** las concentraciones menores que $10^{-12}$ se fijan a ese valor antes de elevarlas
-  a un orden no entero. Un reactivo casi agotado no puede llegar a negativo, pero se pierde derivada.
+- **Suelo suave de la reacción:** la concentración pasa por $\tfrac12\left(c+\sqrt{c^2+4\varepsilon^2}\right)$ con $\varepsilon = 10^{-12}$ antes de elevarla a un orden no entero. Coincide con $c$ lejos de cero y nunca da negativos; a diferencia del recorte anterior, su derivada no se anula, así que un reactivo agotado conserva la tangente.
 - **Calor de reacción:** solo sale a la física de calor del mismo modelo, y solo si el campo de temperatura se da por nombre.
 - **Signos de la transferencia:** los métodos `addBC_FluxEdges` y `addBC_MassTransferEdges` usan la convención de flujo
   saliente. Un valor negativo mete la especie en el dominio.

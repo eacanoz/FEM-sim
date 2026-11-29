@@ -12,6 +12,10 @@ from Source.Simulation.PointwiseLaw import PointwiseLaw, cached_law
 import Source.Simulation.Operators as ops
 from Source.enums import ShapeFunctionType
 
+import numpy as np
+import scipy.sparse as sp
+import jax.numpy as jnp
+
 import jax
 jax.config.update("jax_enable_x64", True)
 from jax import jit
@@ -24,6 +28,57 @@ def _calculate_radiative_heat_coef(epsilon, T_ext, T_surface):
     h_rad = epsilon * sigma * ((T_surface)**3 + T_ext*(T_surface)**2 
                              + (T_surface)*T_ext**2 + T_ext**3)
     return h_rad
+
+
+class HeatCapacityTerm:
+
+    """Volumetric heat capacity that depends on the temperature, rho Cp(T) [J/(m3 K)]: the term
+    integral N (rho Cp(T) - M_ref) dT/dt + integral N rho Cp(T) v . grad T,
+    M_ref being the constant capacity that the system already has in its mass matrix (it keeps the rows of T differential). The rate dT/dt
+    comes from the step (system.time, x' = alpha x + beta); in a steady study it is zero. The tangent has rho Cp'(T) (T' + v . grad T)
+    and alpha (rho Cp - M_ref) on the diagonal of the mass."""
+
+    def __init__(self, system, law, m_ref, velocity):
+        self.system, self.law, self.m_ref, self.velocity = system, law, float(m_ref), velocity
+        disc = system.disc
+        self.rows = system.layout.element_dofs(disc.conn, 'T')
+        self.v = None if velocity is None else np.broadcast_to(ops._velocity(disc, velocity), disc.detJw.shape + (disc.dim,))
+
+    def contribution(self, x, tangent=True):
+
+        system, disc, layout = self.system, self.system.disc, self.system.layout
+        time = system.time
+        x = np.asarray(x, dtype=float)
+
+        if time is not None and time.get('old_level', False):
+            return np.zeros(layout.ndof), (sp.csr_matrix((layout.ndof,) * 2) if tangent else None)
+
+        if time is not None and time['theta'] < 1.0:
+            raise ValueError("La capacidad calorifica dependiente de T no admite Crank-Nicolson: use timeScheme='BDF2' o Euler implicito.")
+
+        T = x[self.rows]                                                       # (nel, nne)
+        Tg = T @ disc.N.T                                                      # (nel, ngp)
+        grad = np.einsum('egja,ej->ega', disc.B, T)
+        rate = np.zeros_like(Tg) if time is None else ((time['alpha'] * x + time['beta'])[self.rows] @ disc.N.T)
+        advect = np.zeros_like(Tg) if self.v is None else np.einsum('ega,ega->eg', self.v, grad)
+
+        c, dc = self.law(Tg)
+        weight = disc.detJw
+        total = rate + advect
+
+        Re = np.einsum('eg,gi,eg->ei', weight, disc.N, (c - self.m_ref * (time is not None)) * rate + c * advect)
+        R = layout.scatter_vector(Re, self.rows)
+
+        if not tangent:
+            return R, None
+
+        d_mass = (c - self.m_ref * (time is not None)) * (0.0 if time is None else time['alpha'])
+        Ke = np.einsum('eg,gi,eg,gj->eij', weight, disc.N, dc * (rate + advect) + d_mass, disc.N)
+
+        if self.v is not None:
+            Ke = Ke + np.einsum('eg,gi,eg,egja,ega->eij', weight, disc.N, c, disc.B, self.v)
+
+        return R, layout.scatter_matrix(Ke, self.rows, self.rows)
 
 
 class ht(physics):
@@ -45,6 +100,7 @@ class ht(physics):
         self.M_const = self.mat.rho * self.mat.Cp
         self.F_const = 0
 
+        self.heat_capacity_law = None  # rho Cp(T), see setHeatCapacityLaw
         self.conductivity_law = None  # k(T), see setConductivityLaw
         self.conductivity_inputs = ('T',)
 
@@ -71,6 +127,17 @@ class ht(physics):
         self.conductivity_law = k_of_T
         self.conductivity_inputs = tuple(depends_on)
 
+    def setHeatCapacityLaw(self, rho_cp_of_T):
+
+        """Volumetric heat capacity rho Cp(T) [J/(m3 K)], T in the units of the model (°C).
+
+        The law is written with jax.numpy and replaces the constant rho Cp of the material in the transient term and in the convection
+        (the problem becomes nonlinear: use ProblemType.nonlinear). Needs a given velocity (not the field of a flow) and no SUPG;
+        Crank-Nicolson is not available (use Euler or BDF2). Pass None to go back to the constant capacity.
+        """
+
+        self.heat_capacity_law = rho_cp_of_T
+
     def add_terms(self, system, model, disc, layout):
 
         """Heat conduction with convection, source and mass. The conditions (Dirichlet, Neumann, Robin,
@@ -93,10 +160,29 @@ class ht(physics):
                              lambda fn=fn, n_in=len(inputs): PointwiseLaw(lambda u: fn(*[u[i] for i in range(n_in)])))
             system.add_diffusion_law(law, 'T', inputs)
 
-        self.add_convection(system, layout, disc, 'T', k=self.K_const if self.conductivity_law is None else None, f=self.F_const)
+        if self.heat_capacity_law is None:
+            self.add_convection(system, layout, disc, 'T', k=self.K_const if self.conductivity_law is None else None, f=self.F_const)
+        else:
+            self._add_heat_capacity(system, disc)
 
         system.add_vector(layout.scatter_vector(ops.source(disc, self.F_const), rows))
         system.add_mass(layout.scatter_matrix(ops.mass(disc, self.M_const), rows, rows))
+
+    def _add_heat_capacity(self, system, disc):
+
+        if self.Convection and (isinstance(self.vel, str) or self.Stab == 'SUPG'):
+            raise NotImplementedError("rho Cp(T) con conveccion necesita una velocidad dada (no un campo del flujo) y sin SUPG.")
+        if self.modelRef.mesh_velocity is not None:
+            raise NotImplementedError("rho Cp(T) no admite ALE.")
+
+        fn = self.heat_capacity_law
+        value_and_slope = cached_law(('heat_capacity', fn), lambda: jax.jit(jax.vmap(jax.value_and_grad(lambda T: fn(T)))))
+
+        def law(T):
+            c, dc = value_and_slope(jnp.asarray(T).reshape(-1))
+            return np.asarray(c).reshape(T.shape), np.asarray(dc).reshape(T.shape)
+
+        system.add_term(HeatCapacityTerm(system, law, self.M_const, self.vel if self.Convection else None))
 
 ## ---------- Boundary conditions ---------- ##
 

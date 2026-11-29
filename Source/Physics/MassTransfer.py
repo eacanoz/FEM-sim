@@ -27,8 +27,9 @@ def build_reaction_law(species, reactions, min_concentration=1e-12):
     rate_k = k0 exp(-E_R / T_k) * prod_j c_j^n_j,  production of s = sum_k nu_{s,k} rate_k,
     heat released = sum_k (-dH_k) rate_k  [W/m3, dH in J/mol; negative dH = exothermic].
     T_k is a number in Kelvin, or the name of a temperature field (in °C, converted to Kelvin here).
-    Concentrations are clamped to `min_concentration` before the power, so that non-integer orders
-    never see negative values (the derivative is zero where the clamp is active).
+    Concentrations go through a smooth positive floor, 0.5 (c + sqrt(c^2 + 4 eps^2)) with eps = `min_concentration`, so that
+    non-integer orders never see negative values. It equals c up to eps^2 / c and, unlike a hard clamp, its derivative is
+    never zero: a depleted reactant keeps its tangent.
 
     Returns (law, inputs, outputs): the field names that the law reads and writes. The inputs are the
     species plus the temperature field when some reaction uses one; the outputs are the species plus
@@ -56,7 +57,8 @@ def build_reaction_law(species, reactions, min_concentration=1e-12):
     heat = np.array([-(r['dH'] or 0.0) for r in reactions])
 
     def reactions_law(u):
-        c = jnp.maximum(u[:n_species], min_concentration)
+        c0 = u[:n_species]
+        c = 0.5 * (c0 + jnp.sqrt(c0 ** 2 + 4.0 * min_concentration ** 2))
 
         if T_field is None:
             T_k = T_fixed
@@ -107,7 +109,8 @@ class mt(physics):
 
     def setDiffusivity(self, chemSpecies, value, depends_on=None):
 
-        """Diffusivity of a species: a number or a function of the coordinates f(x), f(x, y).
+        """Diffusivity of a species: a number or a function of the coordinates f(x), f(x, y); or an anisotropic tensor, a
+        constant (dim, dim) symmetric matrix (the diffusion flux is -D grad c). A tensor needs no depends_on.
 
         With depends_on (field names, in order) `value` is instead a law D(*fields) written with
         jax.numpy, e.g. `setDiffusivity('A', lambda T: 1e-3 * jnp.exp(0.02 * T), depends_on=('T',))`
@@ -115,12 +118,48 @@ class mt(physics):
         """
 
         self._check_species(chemSpecies)
+
+        if not callable(value) and np.ndim(value) == 2:
+            if depends_on:
+                raise ValueError("Un tensor de difusion no puede depender de campos (depends_on).")
+            value = np.asarray(value, dtype=float)
+            if value.shape[0] != value.shape[1] or not np.allclose(value, value.T):
+                raise ValueError("El tensor de difusion debe ser cuadrado y simetrico.")
+            if np.any(np.linalg.eigvalsh(value) <= 0):
+                raise ValueError("El tensor de difusion debe ser definido positivo.")
+        elif not callable(value) and np.ndim(value) != 0:
+            raise ValueError("La difusividad es un numero, una funcion de las coordenadas o un tensor (dim, dim).")
+
         self.Diffusivities[chemSpecies] = value
 
         if depends_on:
             self.diffusivity_inputs[chemSpecies] = tuple(depends_on)
         else:
             self.diffusivity_inputs.pop(chemSpecies, None)
+
+    def _supg_diffusivity(self, name, disc):
+
+        """Diffusion that sets the SUPG parameter: the number or function, None for a law D(fields), and for a tensor the value along
+        the streamline v.D.v / |v|^2 (the mean eigenvalue when the velocity is a field of the model)."""
+
+        if name in self.diffusivity_inputs:
+            return None
+
+        D = self.Diffusivities[name]
+
+        if callable(D) or np.ndim(D) != 2:
+            return D
+
+        if self.Convection and self.Stab == 'SUPG' and disc.laplacian is not None:
+            raise NotImplementedError("Tensor de difusion con SUPG en elementos cuadraticos: el residuo no es consistente. Use elementos lineales.")
+
+        if isinstance(self.vel, str) or not self.Convection:
+            return float(np.trace(D) / D.shape[0])
+
+        v = np.asarray(ops._velocity(disc, self.vel), dtype=float)
+        v = np.broadcast_to(v, disc.detJw.shape + (disc.dim,))
+        norm2 = np.maximum(np.einsum('ega,ega->eg', v, v), 1e-300)
+        return np.einsum('ega,ab,egb->eg', v, D, v) / norm2
 
     def setSource(self, chemSpecies, value):
 
@@ -169,11 +208,15 @@ class mt(physics):
                 law = cached_law(('diffusivity', fn, tuple(inputs)),
                                  lambda fn=fn, n_in=len(inputs): PointwiseLaw(lambda u: fn(*[u[i] for i in range(n_in)])))
                 system.add_diffusion_law(law, name, inputs)
+            elif np.ndim(self.Diffusivities[name]) == 2 and not callable(self.Diffusivities[name]):
+                D = self.Diffusivities[name]
+                if D.shape[0] != disc.dim:
+                    raise ValueError(f"El tensor de difusion de '{name}' es {D.shape[0]}x{D.shape[0]} y la malla es {disc.dim}D.")
+                system.add_matrix(layout.scatter_matrix(ops.diffusion_tensor(disc, D), rows, rows))
             else:
                 system.add_matrix(layout.scatter_matrix(ops.diffusion(disc, self.Diffusivities[name]), rows, rows))
 
-            self.add_convection(system, layout, disc, name, k=None if name in self.diffusivity_inputs else self.Diffusivities[name],
-                                f=self.sources.get(name))
+            self.add_convection(system, layout, disc, name, k=self._supg_diffusivity(name, disc), f=self.sources.get(name))
 
             if name in self.sources:
                 system.add_vector(layout.scatter_vector(ops.source(disc, self.sources[name]), rows))

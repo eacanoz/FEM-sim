@@ -313,5 +313,8 @@ Ejecución de los tests (desde la raíz del proyecto):
 ## 7. Limitaciones y puntos a revisar
 
 - **Fuente:** se asigna con `heat.setSource(valor)` (número o función de las coordenadas). El atributo `Pe` se eliminó: nunca se usaba y no podía dar un Péclet real sin longitud característica.
+- **`ρ Cp(T)`:** `heat.setHeatCapacityLaw(lambda T: ...)` (escrita con `jax.numpy`) reemplaza la capacidad constante en el término transitorio y en la convección. Forma no conservativa $\rho C_p(T)(T_t + v\cdot\nabla T)$, con la tangente completa. Límites: velocidad dada (no un campo del flujo), sin SUPG, sin ALE, sin Crank–Nicolson (Euler o BDF2). Pruebas: constante = sin ley (1e-9), método de líneas independiente (transitorio), `solve_bvp` (convección estacionaria, 3e-3) y tangente frente a diferencias finitas.
+ho C_p(T)(T_t + v\cdot
+abla T)$, con la tangente completa. Límites: velocidad dada (no un campo del flujo), sin SUPG, sin ALE, sin Crank–Nicolson (Euler o BDF2). Pruebas: constante = sin ley (1e-9), método de líneas independiente (transitorio), `solve_bvp` (convección estacionaria, 3e-3) y tangente frente a diferencias finitas.
 - **Unidades:** el modelo no impone unidades; son responsabilidad del usuario. Solo la radiación convierte a Kelvin.
 - **Condiciones por nodo vs. por arista:** en 2D conviene usar las variantes `*Edges`; los métodos por id son para 1D.
