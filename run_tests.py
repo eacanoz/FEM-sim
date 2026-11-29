@@ -23,6 +23,7 @@ SUITES = [
     "Test/test_multifield_diffusion.py",
     "Test/test_transport_extensions.py",
     "Test/test_darcy_extensions.py",
+    "Test/test_fitting_datasheets.py",
     "Test/test_convection_supg.py",
     "Test/test_triangles_gmsh.py",
     "Test/test_cad_import.py",

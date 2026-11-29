@@ -138,9 +138,10 @@ No se han ejecutado en esta documentación: las afirmaciones se han contrastado 
 ## 7. Limitaciones
 
 - **Las leyes deben ser compatibles con `jax.numpy`.** Se derivan automáticamente para la tangente de Newton. Una función escrita con `numpy` puro no vale.
-- **Regularizaciones.** Las leyes de potencia y de Herschel-Bulkley tienen un $\dot\gamma_{\min}$ por defecto de $10^{-3}$ s⁻¹; Cross y CrossWLF tienen $0$ por defecto. Un valor distinto cambia la viscosidad a baja cizalla, donde un fundido que se para (empaque, extremo cerrado) puede dar una tangente no acotada. Ver el docstring de `Cross`.
-- **CrossWLF válida por encima de $T^*$**, aproximadamente la transición vítrea. Fuera de ese rango el resultado es una extrapolación.
-- **Presión en CrossWLF con $D_3$.** La presión que lee es la del campo `p`, con su nivel absoluto: usar la presión real a la salida, no la manométrica. Es la misma convención que `setDensityLaw`.
+- **Regularizaciones.** Las leyes de potencia y de Herschel-Bulkley tienen un $\dot\gamma_{\min}$ por defecto de $10^{-3}$ s⁻¹; Cross y CrossWLF tienen $0$ por defecto. Un valor distinto cambia la viscosidad a baja cizalla, donde un fundido que se para (empaque, extremo cerrado) puede dar una tangente no acotada. Ver el docstring de `Cross`. `CrossWLF.gamma_min_for(tol, T)` da el $\dot\gamma_{\min}$ que cambia la viscosidad en reposo en la fracción `tol` a la temperatura más fría del flujo: $\dot\gamma_{\min} = (\tau^*/\mu_0)\,(\text{tol}/(1-\text{tol}))^{1/(1-n)}$. Para el PS 158N a 180 °C, 1 % pide $1.1\times10^{-3}$ s⁻¹ y vuelve finita una derivada que sin él es 4700 veces mayor. El valor por defecto sigue siendo 0 (la ley tal como está escrita).
+- **CrossWLF válida por encima de $T^*$**, aproximadamente la transición vítrea. Fuera de ese rango el resultado es una extrapolación. `CrossWLF.viscosity(gamma_dot, T)` avisa (`UserWarning`) cuando $T < T^* = D_2 + D_3 p$.
+- **Presión en CrossWLF con $D_3$.** La presión que lee es la del campo `p`, con su nivel absoluto: usar la presión real a la salida, no la manométrica. Es la misma convención que `setDensityLaw`. `setViscosityLaw` lo avisa explícitamente al recibir una ley con $D_3 
+e 0$.
 - **Tait y cristalización.** El salto de volumen en la transición se suaviza con `width` [K] para que Newton pueda derivarlo. No se modela el calor latente de cristalización. Por eso la expansión térmica `expansion()` no incluye el salto (ver el docstring de `TaitPVT.expansion`).
 - **Deslizamiento alineado con los ejes.** `addBC_SlipLawEdges` no admite paredes oblicuas.
 - **Convergencia.** Las leyes que adelgazan con la cizalla pueden no converger desde reposo. Arrancar desde newtoniano.

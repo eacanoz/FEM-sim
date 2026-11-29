@@ -18,6 +18,8 @@
 # yield-stress laws are singular there and are regularized: a minimum shear rate (power law) and the exponential
 # regularization of Papanastasiou (Bingham, Herschel-Bulkley).
 
+import warnings
+
 import numpy as np
 
 import jax
@@ -170,6 +172,32 @@ class CrossWLF(ViscosityLaw):
     def zero_shear(self, T, p=0.0):
         dT = T + KELVIN_OFFSET - self.D2
         return self.D1 * jnp.exp(-self.A1 * (dT - self.D3 * p) / (self.A2 + dT))
+
+    def gamma_min_for(self, tol, T):
+
+        """The gamma_min [1/s] that changes the viscosity at rest by the fraction `tol` at the temperature T [°C] (use the coldest one
+        of the flow, where mu0 is largest and the change is largest): mu(0) = mu0 / (1 + x^(1 - n)) with x = mu0 gamma_min / tau_star,
+        so gamma_min = tau_star / mu0 (tol / (1 - tol))^(1 / (1 - n)). The derivative of mu in gamma_dot^2 grows as gamma_dot^-(1 + n)
+        at rest: a gamma_min of 1 % keeps the tangent of Newton finite and changes nothing where the melt flows."""
+
+        if not 0.0 < tol < 1.0:
+            raise ValueError("tol es una fraccion entre 0 y 1.")
+
+        return float(self.tau_star / self.zero_shear(T) * (tol / (1.0 - tol)) ** (1.0 / (1.0 - self.n)))
+
+    def viscosity(self, gamma_dot, T=0.0, p=0.0):
+
+        """Viscosity for plots and tables. Warns below T* = D2 + D3 p (about the glass transition): the law is an extrapolation there,
+        mu0 grows without bound as T approaches A2 + ... from above and the WLF form is not valid underneath."""
+
+        t = np.asarray(T, dtype=float)
+        limit = self.D2 + self.D3 * np.asarray(p, dtype=float) - KELVIN_OFFSET
+        if np.any(t < limit):
+            warnings.warn(f"Cross-WLF evaluada a {float(np.min(t)):.1f} C, por debajo de T* = {float(np.max(limit)):.1f} C: extrapolacion "
+                          "fuera del rango de validez de la forma WLF.", stacklevel=2)
+
+        g, t, p = np.broadcast_arrays(np.asarray(gamma_dot, dtype=float), t, np.asarray(p, dtype=float))
+        return np.asarray(jax.vmap(self.__call__)(jnp.asarray(g.ravel() ** 2), jnp.asarray(t.ravel()), jnp.asarray(p.ravel()))).reshape(g.shape)
 
     def __call__(self, gamma2, T, p=0.0):
         mu0 = self.zero_shear(T, p)

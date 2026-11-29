@@ -30,11 +30,17 @@ class Fit:
     std: dict = field(default_factory=dict)     # standard deviation of each parameter (linearized)
     rms: float = np.nan                         # rms of ln(model / data): about the relative error
     model: object = None                        # the law, or the modes
+    warnings: list = field(default_factory=list)    # what the data cannot determine (Cross-WLF)
+    interval: dict = field(default_factory=dict)    # {parameter: (lower, upper)} of the bootstrap, if requested
+    samples: list = field(default_factory=list)     # the parameters of each bootstrap refit
+    level: float = 0.9                              # probability of the bootstrap interval
 
     def __str__(self):
         rows = [f"  {k:10s} {v: .6g}" + (f"  +- {self.std[k]:.2g}" if k in self.std and np.isfinite(self.std[k]) else "")
+                + (f"  [{self.interval[k][0]:.4g}, {self.interval[k][1]:.4g}]" if k in self.interval else "")
                 for k, v in self.params.items()]
-        return "\n".join(rows + [f"  rms relative error {self.rms:.2%}"])
+        rows += [f"  rms relative error {self.rms:.2%}"] + [f"  AVISO: {w}" for w in self.warnings]
+        return "\n".join(rows)
 
 
 def _standard_deviations(result, scale):
@@ -57,11 +63,13 @@ CROSS_WLF_LOG = ('tau_star', 'D1')          # fitted through their logarithm (po
 
 def _cross_wlf_eta(gamma_dot, T, p, n, tau_star, D1, D2, A1, A2, D3):
     dT = np.asarray(T, dtype=float) + KELVIN_OFFSET - D2
-    mu0 = D1 * np.exp(-A1 * (dT - D3 * p) / (A2 + dT))
-    return mu0 / (1.0 + (mu0 * gamma_dot / tau_star) ** (1.0 - n))
+    with np.errstate(over='ignore', divide='ignore', invalid='ignore'):          # a trial step of the fit may leave the range
+        mu0 = D1 * np.exp(-A1 * (dT - D3 * p) / (A2 + dT))
+        return np.maximum(mu0 / (1.0 + (mu0 * gamma_dot / tau_star) ** (1.0 - n)), 1e-300)
 
 
-def fit_cross_wlf(gamma_dot, T, eta, p=None, free=('n', 'tau_star', 'D1', 'D2', 'A1'), fixed=None, guess=None):
+def fit_cross_wlf(gamma_dot, T, eta, p=None, free=('n', 'tau_star', 'D1', 'D2', 'A1'), fixed=None, guess=None, bootstrap=0, level=0.9,
+                  seed=0):
 
     """Cross-WLF (Rheology.CrossWLF) from the shear viscosity eta [Pa s] at the shear rates gamma_dot [1/s] and temperatures T
     [°C], and the pressures p [Pa] if D3 is fitted. free: the fitted parameters; the others take `fixed`, by default A2 = 51.6 K
@@ -72,7 +80,13 @@ def fit_cross_wlf(gamma_dot, T, eta, p=None, free=('n', 'tau_star', 'D1', 'D2', 
     D1, D2 and A1 one by one are poorly determined unless the temperatures span well over 100 K: with four of them over 60 K and
     3 % scatter, D1 changes by orders of magnitude between noise samples, while mu0(T) over the measured range stays within the
     scatter. Do not extrapolate far in temperature; fixing D2 (near the glass transition, if known) makes the others well posed.
-    The std of tau_star and D1 is that of their logarithm times the value: read it as a relative error."""
+    The std of tau_star and D1 is that of their logarithm times the value: read it as a relative error.
+
+    The std come from the linearized problem and are too small when the parameters are correlated (D1, D2, A1 above all). fit.warnings
+    lists what the data cannot determine (no point near the Newtonian plateau, less than 60 K of temperature, std larger than the
+    value). bootstrap=N adds fit.interval, the percentiles (probability `level`) of N refits of the fitted curve with resampled
+    residuals, and eta_band(fit, ...) gives the same interval for the viscosity itself, the quantity that matters when the parameters
+    are not separable."""
 
     g, T, eta = (np.ravel(np.asarray(a, dtype=float)) for a in (gamma_dot, T, eta))
     p = np.zeros_like(g) if p is None else np.ravel(np.asarray(p, dtype=float))
@@ -108,10 +122,10 @@ def fit_cross_wlf(gamma_dot, T, eta, p=None, free=('n', 'tau_star', 'D1', 'D2', 
             out[name] = float(np.exp(v)) if name in CROSS_WLF_LOG else float(v)
         return out
 
-    def residual(x):
+    def residual(x, y=np.log(eta)):
         q = complete(x)
         model = _cross_wlf_eta(g, T, p, q['n'], q['tau_star'], q['D1'], q['D2'], q['A1'], q['A2'], q['D3'])
-        return np.log(model) - np.log(eta)
+        return np.log(model) - y
 
     lower = {'n': 0.0, 'tau_star': -np.inf, 'D1': -np.inf, 'D2': 0.0, 'A1': 0.1, 'A2': 1.0, 'D3': -np.inf}
     upper = {'n': 0.999, 'tau_star': np.inf, 'D1': np.inf, 'D2': float(TK.min() - 1.0), 'A1': 500.0, 'A2': 1e3, 'D3': np.inf}
@@ -139,8 +153,67 @@ def fit_cross_wlf(gamma_dot, T, eta, p=None, free=('n', 'tau_star', 'D1', 'D2', 
     std = dict(zip(free, _standard_deviations(best, scale)))
     law = CrossWLF(n=params['n'], tau_star=params['tau_star'], D1=params['D1'], D2=params['D2'], A1=params['A1'], A2=params['A2'],
                    D3=params['D3'])
+    fit = Fit(params, std, float(np.sqrt(np.mean(best.fun ** 2))), law)
+    fit.warnings = _cross_wlf_warnings(params, std, free, g, T, eta, p)
 
-    return Fit(params, std, float(np.sqrt(np.mean(best.fun ** 2))), law)
+    if bootstrap:
+        # Residual bootstrap: the fitted curve plus the residuals drawn with replacement (inflated by sqrt(n / (n - k)), the fit
+        # takes up k degrees of freedom), refitted from the solution. The percentiles of the parameters, and of any viscosity
+        # computed with them (eta_band), are intervals that do not rely on the linearization.
+        rng = np.random.default_rng(seed)
+        y_fit = np.log(eta) + best.fun
+        scale = np.sqrt(len(g) / max(len(g) - len(free), 1))
+        samples = []
+        for _ in range(int(bootstrap)):
+            y = y_fit + scale * rng.choice(best.fun, size=len(g), replace=True)
+            r = least_squares(lambda x: residual(x, y), best.x, bounds=(lo, hi), x_scale='jac', method='trf')
+            samples.append(complete(r.x))
+        fit.samples, fit.level = samples, level
+        fit.interval = {name: (float(np.percentile([s[name] for s in samples], 100 * (1 - level) / 2)),
+                               float(np.percentile([s[name] for s in samples], 100 * (1 + level) / 2))) for name in free}
+
+    return fit
+
+
+def _cross_wlf_warnings(params, std, free, g, T, eta, p):
+
+    """What the data cannot determine: no point near the Newtonian plateau (mu0 and tau_star only appear together), a narrow range of
+    temperature (D1, D2, A1 are strongly correlated), and parameters whose standard deviation exceeds the value."""
+
+    q = params
+    mu0 = q['D1'] * np.exp(-q['A1'] * (T + KELVIN_OFFSET - q['D2'] - q['D3'] * p) / (q['A2'] + T + KELVIN_OFFSET - q['D2']))
+    warnings = []
+
+    if np.all(eta / mu0 < 0.5):
+        warnings.append("Ningun dato llega a la meseta newtoniana (eta/mu0 < 0.5 en todos): mu0 (D1) y tau_star solo se determinan "
+                        "juntos. Use el ajuste solo dentro de la ventana medida, o fije tau_star o D1.")
+    if np.ptp(T) < 60.0:
+        warnings.append(f"Rango de temperatura de {np.ptp(T):.0f} K: D1, D2 y A1 estan fuertemente correlacionados y cada uno por "
+                        "separado no es fiable; mu0(T) solo vale dentro del rango medido. Fijar D2 (cerca de Tg) ayuda.")
+
+    # the std of the logarithmic parameters is already relative (std of the logarithm times the value): compare it with the value
+    poor = [name for name in free if not np.isfinite(std[name]) or std[name] > abs(q[name])]
+    if poor:
+        warnings.append(f"Desviacion estandar mayor que el valor en {poor}: mal determinados con estos datos.")
+
+    return warnings
+
+
+def eta_band(fit, gamma_dot, T, p=0.0):
+
+    """Viscosity [Pa s] at gamma_dot and T [°C] with the bootstrap interval of a Cross-WLF fit: (lower, best, upper) arrays. The fit must
+    come from fit_cross_wlf(..., bootstrap=N)."""
+
+    if not getattr(fit, 'samples', None):
+        raise ValueError("El ajuste no trae muestras: use fit_cross_wlf(..., bootstrap=N).")
+
+    g, T, p = np.broadcast_arrays(*(np.asarray(a, dtype=float) for a in (gamma_dot, T, p)))
+    values = np.array([_cross_wlf_eta(g, T, p, s['n'], s['tau_star'], s['D1'], s['D2'], s['A1'], s['A2'], s['D3']) for s in fit.samples])
+    best = _cross_wlf_eta(g, T, p, *(fit.params[k] for k in ('n', 'tau_star', 'D1', 'D2', 'A1', 'A2', 'D3')))
+    level = fit.level
+    lower, upper = np.percentile(values, [100 * (1 - level) / 2, 100 * (1 + level) / 2], axis=0)
+
+    return lower, best, upper
 
 
 # ----- time-temperature superposition -----

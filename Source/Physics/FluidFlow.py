@@ -43,6 +43,8 @@
 # pressure level (all of it has velocity conditions) the pressure is fixed at one node.
 
 
+import warnings
+
 import numpy as np
 import scipy.sparse as sp
 
@@ -142,6 +144,9 @@ class ff(physics):
             self.viscosity_fields = [temperature] if getattr(law, 'uses_temperature', False) else []
             if getattr(law, 'uses_pressure', False):
                 self.viscosity_fields = self.viscosity_fields + ['p']
+                warnings.warn("La ley lee la presion 'p' del flujo como presion ABSOLUTA (D3 en T* = D2 + D3 p): fije la presion de la "
+                              "salida al nivel real (p. ej. 1e5 Pa), o la ley vera una presion relativa y subestimara la viscosidad.",
+                              stacklevel=2)
 
     @property
     def temperature_field(self):

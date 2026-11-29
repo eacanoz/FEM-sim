@@ -77,6 +77,8 @@ Hecho cuando: Darcy cuadrático con orden de convergencia medido y `κ(p)` valid
 
 Hecho cuando: el ajuste se prueba con datos medidos (no sintéticos) del PEAD o iPP del usuario, y el calor latente de Tait/cristalización está en un solo sitio.
 
+**Estado: hecho en parte el 2026-11-29.** Hecho con las hojas de datos del usuario (8 curvas de viscosidad y un pVT, `Test/data/fichas/`, todos termoplásticos de moldeo, sin PEAD de soplado ni DSC): intervalos por *bootstrap* (cobertura medida 92 % para 90 %), avisos de identificabilidad, `gamma_min_for` (el valor por defecto sigue siendo 0: decisión), aviso por debajo de T* y aviso de presión absoluta con `D3`. Se confirmó que `fit_tait` reproduce el JSON del PP 30 GFC K1079. Pendiente: deslizamiento en paredes oblicuas (`u·n = 0` en normal arbitraria), calor latente del Tait unificado con `Crystallization.py`, arranque automático desde newtoniano, fijar `D2` con `Tg` (no hay Tg en estas hojas), perfil de verosimilitud, `α`/`ε` solo con cortadura y espectro (faltan reometría oscilatoria y DSC del material).
+
 ## Bloque 4. Flujo de Stokes y Navier–Stokes
 
 | Punto | Clase | Acción |

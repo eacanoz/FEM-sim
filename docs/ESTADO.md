@@ -234,6 +234,8 @@ Bloque 1 del plan de limitaciones (2026-11-29): tensor de difusión constante po
 
 Bloque 2 del plan de limitaciones (2026-11-29): Darcy cuadrático (ya funcionaba; T6/Q9 dan orden 3.8 en p y 2 en la velocidad), `setPermeabilityLaw(κ(p))` con Newton frente a la solución 1D de Kirchhoff, y `outflow(aristas)` conservativo (1e-12) frente a la velocidad nodal, que pierde hasta 5 %: `Test/test_darcy_extensions.py` (5 pruebas).
 
+Bloque 3 del plan de limitaciones, en parte (2026-11-29): ajuste con datos medidos de hojas de fabricantes (8 curvas de viscosidad y la tabla pVT del PP 30 GFC K1079, `Test/data/fichas/`): Cross-WLF a 0.0–1.9 % de rms (PS ECO 9 %, su propia dispersión), error al predecir una temperatura omitida de 0.5 a 7 % (25 % en el PS ECO), Tait a 0.036 % reproduciendo el JSON del repositorio; `fit.warnings` (sin meseta newtoniana, menos de 60 K, desviación mayor que el valor), `bootstrap=N` y `eta_band` (cobertura 92 % con nivel 90 %), `CrossWLF.gamma_min_for`, avisos por debajo de T* y por D3 (presión absoluta): `Test/test_fitting_datasheets.py` (6 pruebas). Siguen pendientes: deslizamiento en paredes oblicuas, calor latente del Tait y arranque automático desde newtoniano.
+
 Lo que sigue pendiente:
 - `Mesh.setElementShapeFunction` solo registra el tipo de función de forma (se mantiene por compatibilidad con los ejemplos).
 

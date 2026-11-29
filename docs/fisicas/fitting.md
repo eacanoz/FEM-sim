@@ -156,10 +156,27 @@ Comando:
 
 No se han ejecutado en esta documentación; las afirmaciones se han contrastado con el código, los docstrings y los tests.
 
+## 6.1 Datos medidos (hojas de datos de fabricantes)
+
+`Test/test_fitting_datasheets.py` usa las curvas de viscosidad–cizalla de ocho materiales y la tabla pVT de un PP con 30 % de fibra (`Test/data/fichas/*.csv`):
+
+| Material | Puntos, T (°C) | rms del ajuste | Error al predecir una temperatura omitida (peor caso) |
+|---|---|---|---|
+| Apec 1745 (PC) | 18, 300–340 | 1.9 % | 4.4 % |
+| POLYFORT FPP 20 T (PP, talco) | 18, 230–250 | 1.0 % | 1.1 % |
+| POLYFORT FPP 30 GFC (PP, fibra) | 18, 230–250 | 0.0 % | 0.5 % |
+| Rynite 530 NC010 (PET) | 18, 280–300 | 0.8 % | 2.7 % |
+| Styrolution PS 158N/L | 30, 180–280 | 1.3 % | 3.4 % |
+| Styrolution PS ECO 168N BC100 | 30, 200–280 | 9.1 % | 25.4 % |
+| XANTAR 19 R (PC) | 48, 270–310 | 0.0 % | 1.4 % |
+| Zytel HTN 330 NC010 (PPA) | 21, 280–320 | 0.4 % | 7.1 % |
+
+Dos curvas (PP 30 GFC y XANTAR) se ajustan a 0.00 %: la hoja de datos son los valores de una ley Cross-WLF ya ajustada, y se recuperan. La del PS ECO tiene dispersión propia en las cizallas bajas (la viscosidad sube y baja entre puntos vecinos): 9 % es su piso, no un fallo del ajuste, y es la única que no se puede extrapolar en temperatura. `fit_tait` sobre los 560 puntos pVT del PP 30 GFC K1079 da rms de 0.036 % (error máximo 0.43 %, en la transición) y reproduce, a menos del 1 %, las 13 constantes del archivo de material del repositorio.
+
 ## 7. Limitaciones
 
-- **Desviaciones estándar aproximadas.** Se obtienen por linealización y suponen errores independientes del mismo tamaño. Con datos reales, correlacionados o de tamaño desigual, están subestimadas.
-- **Parámetros mal determinados.** Con cuatro temperaturas en 60 K, $D_1$, $D_2$ y $A_1$ por separado no están bien determinados: cambian mucho con el ruido, aunque la viscosidad a cizalla nula en el rango medido sí. Para estabilizar el ajuste, fijar $D_2$ (si se conoce la temperatura de transición vítrea) o usar un rango de temperaturas más amplio.
+- **Desviaciones estándar aproximadas.** Se obtienen por linealización y suponen errores independientes del mismo tamaño: con parámetros correlacionados están subestimadas. `fit_cross_wlf(..., bootstrap=N)` da intervalos que no dependen de la linealización (`fit.interval`, percentiles de $N$ reajustes de la curva ajustada con sus residuos remuestreados) y `eta_band(fit, gamma_dot, T)` los da para la viscosidad, que es lo que importa cuando los parámetros no se separan. Calibración medida: con 3 % de dispersión sintética, la banda del 90 % contiene la curva verdadera en el 92 % de los puntos (es una banda de la curva, no de los puntos individuales).
+- **Parámetros mal determinados.** Con tres temperaturas en 20 a 40 K, $D_1$, $D_2$ y $A_1$ por separado no están bien determinados (la desviación de $D_1$ pasa de $10^{17}$); la viscosidad dentro del rango medido sí. `fit.warnings` lo dice: sin ningún dato cerca de la meseta newtoniana ($\eta/\mu_0 < 0.5$ en todos: $\mu_0$ y $\tau^*$ solo se determinan juntos), menos de 60 K de temperatura, o desviación mayor que el valor. Con datos medidos: Rynite y el PP 30 GFC solo tienen la rama de ley de potencia; el PS 158N (100 K) y el Apec 1745 sí alcanzan la meseta. Para estabilizar, fijar $D_2$ cerca de $T_g$ con `fixed={'D2': ...}`.
 - **$A_2$ fija por defecto** en 51.6 K, el valor de las bases de datos de moldeo. $D_2$ y $A_2$ están muy correlacionadas.
 - **$D_2$ tiene varios mínimos locales.** La función prueba varios puntos de partida. Con `guess` para $D_2$ solo se prueba ese.
 - **Extrapolación.** Los espectros y las leyes ajustadas describen la ventana de los datos. Fuera de ella, son una extrapolación. En particular, el espectro no describe tiempos más largos que $1/\omega_{\min}$ (ni la viscosidad más allá de la ventana).
