@@ -91,6 +91,7 @@ class ff(physics):
         self.density_options = {}
         self.grad_div = None                         # gamma of the grad-div term (setGradDiv)
         self.slip_walls = []                         # (edges, tangential component, law) (addBC_SlipLawEdges)
+        self.direction_walls = []                    # walls not aligned with the axes: {'edges', 'kind': 'normal' | 'tangent', 'law'}
         self.surface_tension = []                    # (edges, gamma) of the free surfaces with surface tension (addBC_FreeSurfaceEdges)
         self.surface_tension_dt = None               # time step of the semi-implicit surface tension (MovingFreeSurface sets it): None, explicit
         self.contact_lines = []                      # (nodes, gamma, angle, tangent): contact lines of a free surface with a wall (addBC_ContactLine)
@@ -302,6 +303,7 @@ class ff(physics):
         system.require_constraint(layout.dofs('p')[:, 0])
         for edges, tangential, law in self.slip_walls:
             system.add_term(WallSlipTerm(system, disc.facets(edges), tangential, law))
+        self._add_direction_walls(system, disc, layout)
         if self.taylor_hood:
             system.restrict_to_linear_subspace('p')
 
@@ -539,11 +541,79 @@ class ff(physics):
 
         self.addBC_VelocityEdges(edges, [0.0] * self.dim)
 
+    def _aligned(self, edges):
+
+        """The axis normal to the facets if they are all aligned with the axes, else None (a wall in any direction)."""
+
+        try:
+            return self._normal_component(edges)
+        except ValueError:
+            return None
+
+    def _add_direction_walls(self, system, disc, layout):
+
+        """Walls in any direction: u . n = 0 (symmetry, slip) or u . t = 0 (a fully developed outlet) at every node, from the normal of the
+        facets averaged at the node. The constraint is one dof of the node tied to the others (System.tie_dofs): the component with
+        the largest weight of the direction follows the rest. A node with as many independent directions as dimensions (a corner of two
+        walls) has no velocity; one that also has components fixed by other conditions follows them."""
+
+        if not self.direction_walls:
+            return
+
+        dim, nodes_bc = self.dim, self.modelRef._mesh.NL
+        directions = {}
+
+        for wall in self.direction_walls:
+            fs = disc.facets(wall['edges'])
+            accumulated = np.zeros((disc.n_nodes, dim))
+            np.add.at(accumulated, fs.nodes, np.einsum('fq,qi,fqa->fia', fs.detJw, fs.N, fs.normals))
+
+            for node in np.unique(fs.nodes):
+                n = accumulated[node] / np.linalg.norm(accumulated[node])
+                directions.setdefault(int(node), []).append(n if wall['kind'] == 'normal' else np.array([-n[1], n[0]]))
+
+            if wall['law'] is not None:
+                system.add_term(ObliqueSlipTerm(system, fs, wall['law']))
+
+        ties, dofs = {}, layout.dofs('u')
+
+        for node, vectors in directions.items():
+            old = nodes_bc[node].BC.get('u')
+            fixed = [c for c, v in enumerate(old['value']) if v is not None] if old and old.get('type') == 'Dirichlet' else []
+            independent = [np.eye(dim)[c] for c in fixed]
+
+            for v in vectors:
+                if np.linalg.matrix_rank(np.array(independent + [v]), tol=1e-8) > len(independent):
+                    independent.append(v)
+
+            free = [c for c in range(dim) if c not in fixed]
+            if not free:
+                continue
+
+            if fixed and any(old['value'][c] != 0.0 for c in fixed):
+                raise ValueError(f"El nodo {node} tiene una velocidad impuesta distinta de cero en una pared no alineada con los ejes.")
+
+            if len(independent) >= dim:
+                system.set_dirichlet(dofs[node, free], 0.0)
+                continue
+
+            # fewer directions than components: the wall constraints, written on the free components, leave some of them as masters
+            for pivot, masters in _eliminate(np.array(independent[len(fixed):])[:, free]):
+                ties[int(dofs[node, free[pivot]])] = [(int(dofs[node, free[j]]), w) for j, w in masters]
+
+        if ties:
+            system.tie_dofs(ties)
+
     def addBC_SymmetryEdges(self, edges):
 
-        """Symmetry plane or slip wall aligned with the axes: normal velocity zero, no shear traction."""
+        """Symmetry plane or slip wall: normal velocity zero, no shear traction. With walls that are not aligned with the axes the condition
+        is applied by tying the velocity components at each node (normals averaged at the nodes, exact on a straight wall)."""
 
-        normal = self._normal_component(edges)
+        normal = self._aligned(edges)
+        if normal is None:
+            self.direction_walls.append({'edges': list(edges), 'kind': 'normal', 'law': None})
+            return
+
         values = [None] * self.dim
         values[normal] = 0.0
 
@@ -553,11 +623,14 @@ class ff(physics):
 
     def addBC_SlipLawEdges(self, edges, law):
 
-        """Wall that slips, aligned with the axes: no flow through it, and a shear stress given by the slip velocity (NavierSlip, PowerSlip of
+        """Wall that slips: no flow through it, and a shear stress given by the slip velocity (NavierSlip, PowerSlip of
         Source.Physics.Rheology). In 3D the law acts on the magnitude of the tangential velocity, along it: tau = tau(|u_s|) u_s / |u_s|.
-        The problem becomes nonlinear if the law is: use ProblemType.nonlinear always."""
+        The wall can have any direction (see addBC_SymmetryEdges). The problem becomes nonlinear if the law is: use ProblemType.nonlinear always."""
 
-        normal = self._normal_component(edges)
+        normal = self._aligned(edges)
+        if normal is None:
+            self.direction_walls.append({'edges': list(edges), 'kind': 'normal', 'law': law})
+            return
         values = [None] * self.dim
         values[normal] = 0.0
         self.addBC_VelocityEdges(edges, values)
@@ -575,7 +648,11 @@ class ff(physics):
 
         self.facet_bcs.append({'type': 'NormalTraction', 'field': 'u', 'facets': list(edges), 'pressure': p})
 
-        if fully_developed:
+        if fully_developed and self._aligned(edges) is None:
+            if self.dim != 2:
+                raise NotImplementedError("Una salida desarrollada que no esta alineada con los ejes solo se admite en 2D.")
+            self.direction_walls.append({'edges': list(edges), 'kind': 'tangent', 'law': None})
+        elif fully_developed:
             normal = self._normal_component(edges)
             values = [0.0] * self.dim
             values[normal] = None
@@ -817,6 +894,78 @@ class CompressibleTerm:
                 beta = -rho_T / np.asarray(jax.vmap(rho_of)(p.ravel(), T.ravel())).reshape(p.shape)
                 J = J + layout.scatter_matrix(np.einsum('eg,gi,gj->eij', -disc.detJw * time['alpha'] * beta * (T + 273.15), disc.N, disc.N), cols, rows)
         return J
+
+
+def _eliminate(C):
+
+    """Gauss-Jordan elimination with full pivoting of the constraints C u = 0 (rows independent): [(pivot, [(column, weight)])], the
+    pivot component as a combination of the others, u_pivot = sum weight u_column."""
+
+    C = np.array(C, dtype=float)
+    pivots = []
+
+    for r in range(C.shape[0]):
+        block = np.abs(C[r:, :])
+        block[:, pivots] = 0.0
+        i, j = np.unravel_index(np.argmax(block), block.shape)
+        i += r
+        C[[r, i]] = C[[i, r]]
+        C[r] /= C[r, j]
+        for k in range(C.shape[0]):
+            if k != r:
+                C[k] -= C[k, j] * C[r]
+        pivots.append(j)
+
+    return [(j, [(c, float(-C[r, c])) for c in range(C.shape[1]) if c not in pivots and abs(C[r, c]) > 1e-14])
+            for r, j in enumerate(pivots)]
+
+
+class ObliqueSlipTerm:
+
+    """Wall that slips in any direction: R_u += boundary integral of tau(|u_s|) u_s / |u_s| . v, with u_s = u - (u . n) n the tangential velocity
+    at the Gauss points of the facets (the normal of each facet), from a slip law (Source.Physics.Rheology). The normal component is
+    constrained to zero at the nodes (FluidFlow._add_direction_walls); the traction acts along the tangential velocity, 2D or 3D."""
+
+    def __init__(self, system, facets, law):
+        self.system, self.facets = system, facets
+        dim = system.disc.dim
+        self.dim = dim
+        self.law = cached_law(('slip-oblique', law, dim), lambda: PointwiseLaw(_oblique_slip(law, dim)))
+
+    def contribution(self, x, tangent=True):
+
+        layout, fs, dim = self.system.layout, self.facets, self.dim
+        nf, nnf = fs.nodes.shape
+        rows = layout.node_dofs('u', fs.nodes)                                       # (nf, nnf, dim)
+        flat_rows = rows.reshape(nf, nnf * dim)
+        u = np.einsum('qk,fkc->fqc', fs.N, x[rows])
+        w = np.concatenate([u, fs.normals], axis=-1).reshape(-1, 2 * dim)
+
+        if not tangent:
+            tau = self.law.values(w).reshape(u.shape)
+            return layout.scatter_vector(np.einsum('fq,qi,fqc->fic', fs.detJw, fs.N, tau).reshape(nf, -1), flat_rows), None
+
+        tau, dtau = self.law(w)
+        tau, dtau = tau.reshape(u.shape), dtau.reshape(u.shape + (2 * dim,))[..., :dim]       # the normal is data: no derivative
+        R = layout.scatter_vector(np.einsum('fq,qi,fqc->fic', fs.detJw, fs.N, tau).reshape(nf, -1), flat_rows)
+        K = np.einsum('fq,qi,fqcd,qj->ficjd', fs.detJw, fs.N, dtau, fs.N).reshape(nf, nnf * dim, nnf * dim)
+
+        return R, layout.scatter_matrix(K, flat_rows, flat_rows)
+
+
+def _oblique_slip(law, dim):
+
+    """Vector slip law of a wall with normal n: tau = tau(s) u_s / s, s = |u - (u . n) n|; the input is (u, n)."""
+
+    import jax.numpy as jnp
+
+    def vector(w):
+        u, n = w[:dim], w[dim:]
+        us = u - jnp.dot(u, n) * n
+        s = jnp.sqrt(jnp.dot(us, us) + 1e-300)
+        return law(s) / s * us
+
+    return vector
 
 
 class WallSlipTerm:

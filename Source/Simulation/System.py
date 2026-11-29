@@ -323,6 +323,8 @@ class System:
         self._restriction = None
         self._subspace_rows = None
         self._subspace_relations = None
+        self._subspace_keep = None
+        self._subspace_entries = None
 
         # Boundary conditions multiplied by f(t) in transient studies: (dofs, values at f = 1, f) and (vector at f = 1, f)
         self._timed_dirichlet = []
@@ -365,9 +367,8 @@ class System:
                 for node, combination in disc.element.linear_subspace:
                     relations[int(conn[node])] = [(int(conn[v]), w) for v, w in combination]
             self._subspace_relations = relations
-            self._subspace_keep = np.ones(n)
-            self._subspace_entries = ([], [], [])
 
+        self._start_restriction()
         rows, cols, vals = self._subspace_entries
         dependent = np.array(sorted(self._subspace_relations), dtype=int)
 
@@ -379,9 +380,44 @@ class System:
                 for v, w in combination:
                     rows.append(dofs[v]), cols.append(dofs[m]), vals.append(w)
 
+        self._build_restriction()
+
+    def _start_restriction(self):
+
+        if self._subspace_keep is None:
+            self._subspace_keep = np.ones(self.layout.ndof)
+            self._subspace_entries = ([], [], [])
+
+    def _build_restriction(self):
+
+        n = self.layout.ndof
+        rows, cols, vals = self._subspace_entries
         T_t = sp.coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
         self._restriction = (sp.diags(self._subspace_keep) + T_t).tocsr()
         self._subspace_rows = (sp.diags(1.0 - self._subspace_keep) - T_t.T).tocsr()
+
+    def tie_dofs(self, relations):
+
+        """Linear relations between dofs, x_d = sum w x_m for each {d: [(m, w), ...]}: a velocity component that follows the others at a
+        node (u . n = 0 on a wall that is not aligned with the axes). The same elimination as restrict_to_linear_subspace: the row of
+        d becomes the relation and the rows of the masters gather w times the row of d (the test functions follow the constraint).
+        A dof is tied once, and a master must not be tied itself."""
+
+        self._start_restriction()
+        rows, cols, vals = self._subspace_entries
+        tied = set(relations)
+
+        for d, combination in relations.items():
+            if self._subspace_keep[d] == 0.0:
+                raise ValueError(f"El grado de libertad {d} ya esta ligado.")
+            self._subspace_keep[d] = 0.0
+            self.constraint[d] = True
+            for m, w in combination:
+                if m in tied:
+                    raise ValueError(f"El grado de libertad {m} es maestro y esta ligado a la vez.")
+                rows.append(m), cols.append(d), vals.append(w)
+
+        self._build_restriction()
 
     def _restrict(self, R, x=None):
 

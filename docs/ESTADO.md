@@ -234,7 +234,7 @@ Bloque 1 del plan de limitaciones (2026-11-29): tensor de difusión constante po
 
 Bloque 2 del plan de limitaciones (2026-11-29): Darcy cuadrático (ya funcionaba; T6/Q9 dan orden 3.8 en p y 2 en la velocidad), `setPermeabilityLaw(κ(p))` con Newton frente a la solución 1D de Kirchhoff, y `outflow(aristas)` conservativo (1e-12) frente a la velocidad nodal, que pierde hasta 5 %: `Test/test_darcy_extensions.py` (5 pruebas).
 
-Bloque 3 del plan de limitaciones, en parte (2026-11-29): ajuste con datos medidos de hojas de fabricantes (8 curvas de viscosidad y la tabla pVT del PP 30 GFC K1079, `Test/data/fichas/`): Cross-WLF a 0.0–1.9 % de rms (PS ECO 9 %, su propia dispersión), error al predecir una temperatura omitida de 0.5 a 7 % (25 % en el PS ECO), Tait a 0.036 % reproduciendo el JSON del repositorio; `fit.warnings` (sin meseta newtoniana, menos de 60 K, desviación mayor que el valor), `bootstrap=N` y `eta_band` (cobertura 92 % con nivel 90 %), `CrossWLF.gamma_min_for`, avisos por debajo de T* y por D3 (presión absoluta): `Test/test_fitting_datasheets.py` (6 pruebas). Siguen pendientes: deslizamiento en paredes oblicuas, calor latente del Tait y arranque automático desde newtoniano.
+Bloque 3 del plan de limitaciones, en parte (2026-11-29): ajuste con datos medidos de hojas de fabricantes (8 curvas de viscosidad y la tabla pVT del PP 30 GFC K1079, `Test/data/fichas/`): Cross-WLF a 0.0–1.9 % de rms (PS ECO 9 %, su propia dispersión), error al predecir una temperatura omitida de 0.5 a 7 % (25 % en el PS ECO), Tait a 0.036 % reproduciendo el JSON del repositorio; `fit.warnings` (sin meseta newtoniana, menos de 60 K, desviación mayor que el valor), `bootstrap=N` y `eta_band` (cobertura 92 % con nivel 90 %), `CrossWLF.gamma_min_for`, avisos por debajo de T* y por D3 (presión absoluta): `Test/test_fitting_datasheets.py` (6 pruebas). Después, en el mismo bloque: paredes de simetría y deslizamiento en cualquier dirección (canal inclinado exacto a 1e-14 en 2D y 3D, giro de la malla = giro de la solución a 1e-14, ley de potencia a 1e-9): `Test/test_oblique_walls.py` (5 pruebas). Medido y dejado como decisión: el arranque desde newtoniano no ayuda (32–47 iteraciones frente a 31 desde reposo) y Newton converge desde reposo con Cross-WLF realistas (3–18 iteraciones); el calor latente del Tait ya comparte la X con la densidad en Hele-Shaw y en el soplado, y en la física general sería una física nueva.
 
 Lo que sigue pendiente:
 - `Mesh.setElementShapeFunction` solo registra el tipo de función de forma (se mantiene por compatibilidad con los ejemplos).
@@ -271,7 +271,7 @@ Lo que sigue pendiente:
 - **Esfuerzo recuperado cerca de paredes:** con fuerzas viscosas normales grandes en la pared equilibradas por una
   fuerza de cuerpo (casos manufacturados artificiales) la presión en la pared empeora respecto a PSPG simple.
   Se puede desactivar con `physics.viscous_projection = False`.
-- Simetría y deslizamiento solo en aristas alineadas con los ejes (se fija una componente).
+- Simetría y deslizamiento en paredes de cualquier dirección (las alineadas fijan una componente; las demás atan las componentes del nodo, `System.tie_dofs`). Salida desarrollada oblicua solo en 2D.
 - `rho` debe ser un número (masa y `tau`); `mu` puede ser número, función de las coordenadas o `Model.region_field`.
 
 ### Fluidos (Etapa 11, Navier–Stokes)

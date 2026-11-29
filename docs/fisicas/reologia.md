@@ -42,7 +42,7 @@ flow.addBC_SlipLawEdges(wall_edges, NavierSlip(beta=1e4))
 flow.addBC_SlipLawEdges(wall_edges, PowerSlip(k=2e4, m=0.5, tau_c=0.0))
 ```
 
-- `addBC_SlipLawEdges(edges, law)` impone la velocidad normal nula y añade la tensión de deslizamiento. Las paredes deben estar alineadas con los ejes.
+- `addBC_SlipLawEdges(edges, law)` impone la velocidad normal nula y añade la tensión de deslizamiento. La pared puede tener cualquier dirección (2D y 3D): la ley actúa sobre la velocidad tangencial con la normal de cada cara, y la velocidad normal se anula atando las componentes en los nodos.
 - El problema pasa a ser no lineal si la ley lo es: usar siempre `ProblemType.nonlinear`.
 
 ### Ecuación de estado
@@ -142,6 +142,6 @@ No se han ejecutado en esta documentación: las afirmaciones se han contrastado 
 - **CrossWLF válida por encima de $T^*$**, aproximadamente la transición vítrea. Fuera de ese rango el resultado es una extrapolación. `CrossWLF.viscosity(gamma_dot, T)` avisa (`UserWarning`) cuando $T < T^* = D_2 + D_3 p$.
 - **Presión en CrossWLF con $D_3$.** La presión que lee es la del campo `p`, con su nivel absoluto: usar la presión real a la salida, no la manométrica. Es la misma convención que `setDensityLaw`. `setViscosityLaw` lo avisa explícitamente al recibir una ley con $D_3 
 e 0$.
-- **Tait y cristalización.** El salto de volumen en la transición se suaviza con `width` [K] para que Newton pueda derivarlo. No se modela el calor latente de cristalización. Por eso la expansión térmica `expansion()` no incluye el salto (ver el docstring de `TaitPVT.expansion`).
-- **Deslizamiento alineado con los ejes.** `addBC_SlipLawEdges` no admite paredes oblicuas.
-- **Convergencia.** Las leyes que adelgazan con la cizalla pueden no converger desde reposo. Arrancar desde newtoniano.
+- **Tait y cristalización.** El salto de volumen en la transición se suaviza con `width` [K] para que Newton pueda derivarlo. En el Tait suelto no hay calor latente, y por eso `expansion()` no incluye el salto (ver el docstring de `TaitPVT.expansion`). El volumen y el calor ya comparten la misma cristalinidad $X$ donde hay cristalización: `HeleShawFilling.setCrystallization(kinetics, latent, pvt=tait)` (densidad por `density_crystallinity`, calor $\rho L\,dX/dt$) y `WallThermal(kinetics, latent)` en el soplado. En la física general (`ff` con `ht`) no hay campo de cristalinidad: es una física nueva, que se deja hasta que un caso 2D/3D de empaque la pida.
+- **Deslizamiento en paredes oblicuas.** Hecho (`Test/test_oblique_walls.py`): canal inclinado a 30° y 51.6° exacto a 1e-14 con Taylor–Hood, ley de potencia a 1e-9, y 3D (hex8 y hex27) a 1e-14. En una pared curva la restricción $u\cdot n = 0$ usa la normal promediada en el nodo (aproximada, converge con la malla). Una salida desarrollada oblicua solo en 2D.
+- **Convergencia desde reposo.** Medido con Cross-WLF realista (PS 158N, 180 y 230 °C, presión impuesta de $10^3$ a $10^7$): Newton converge en 3 a 18 iteraciones. Solo el adelgazamiento extremo ($n \le 0.15$ sobre decenas de décadas de cizalla) es lento o no converge (ley de potencia con $n = 0.15$: 31 iteraciones; con $n = 0.1$ no converge). Arrancar desde una solución newtoniana no ayuda (32 a 47 iteraciones, frente a 31 desde reposo) y la globalización pseudo-transitoria es peor en esos casos: no se implementó un arranque automático.

@@ -211,14 +211,20 @@ Las componentes libres no imponen nada. Ejemplo: una entrada con perfil $u_x = U
 |---|---|
 | `addBC_NoSlipEdges(edges)` | $\mathbf{u} = \mathbf{0}$ en $\Gamma_W$ |
 
-### 3.3 Plano de simetría o pared deslizante (ejes alineados)
+### 3.3 Plano de simetría o pared deslizante (cualquier dirección)
 
 | Método | Ecuación |
 |---|---|
 | `addBC_SymmetryEdges(edges)` (alias `addBC_SlipEdges`) | $\mathbf{u}\cdot\mathbf{n} = 0$ y $\boldsymbol\sigma\cdot\mathbf{n}\cdot\mathbf{t} = 0$ en $\Gamma_S$ |
 
 La primera es Dirichlet sobre la componente normal; la segunda es la condición natural (sin tracción tangencial).
-Las aristas deben estar todas alineadas con un eje y ser horizontales o verticales a la vez.
+Con aristas alineadas con un eje (todas horizontales o todas verticales) se fija esa componente. Con paredes en cualquier dirección
+la condición $\mathbf{u}\cdot\mathbf{n} = 0$ se impone atando las componentes de la velocidad en cada nodo (la normal es el promedio
+de las caras vecinas, exacta en una pared recta): la componente de mayor peso sigue a las otras (`System.tie_dofs`) y las funciones
+de prueba siguen la restricción. Un nodo con tantas direcciones independientes como dimensiones (esquina de dos paredes) queda con
+velocidad nula; en una arista 3D entre una pared oblicua y un plano alineado queda libre solo la componente a lo largo de la arista.
+No admite velocidad impuesta distinta de cero en esos nodos (error). Una pared curva usa la normal promediada: la restricción es
+aproximada y converge con la malla.
 
 ### 3.4 Pared con deslizamiento según una ley de fricción
 
@@ -255,7 +261,7 @@ $$
 $$
 
 `p` puede ser número o función de las coordenadas. Con `fully_developed=True` se fija además la componente tangencial de
-la velocidad a cero (aristas alineadas con los ejes), lo que hace compatible la forma de tensión con un perfil
+la velocidad a cero (en una arista oblicua, 2D, la componente a lo largo de la arista), lo que hace compatible la forma de tensión con un perfil
 completamente desarrollado (Poiseuille). Con `False` solo se impone la tracción normal.
 
 ### 3.6 Tracción general
