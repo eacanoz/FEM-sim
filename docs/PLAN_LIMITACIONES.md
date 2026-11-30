@@ -156,6 +156,8 @@ Hecho cuando: la fuga de memoria tiene causa y arreglo, y la malla móvil puede 
 
 Hecho cuando: el frente multinodo da el mismo tiempo de llenado a 0.5 % y el ruido de ciclo baja de 2 % a menos de 0.5 %.
 
+**Estado: hecho en parte el 2026-11-30.** El frente multinodo ya cumplía: los tiempos de llenado con `batch` quedan a 0.37 % (rms) del nodo a nodo. El ruido de ciclo **no era de los lotes**: la presión máxima es idéntica con `batch` 0, 0.1 y 0.5 y salía cuantizada en escalones de 1.2 % porque la capa congelada se cortaba por celdas enteras (12 celdas en el medio espesor); con `setThermal(smooth_freeze=True)` (fracción de celda, temperatura lineal entre centros y extrapolada a la pared) la rugosidad baja de 4.6 % a 0.001 % y el error de la fluidez frente a una losa exacta de 37 % a 5.5 % (12 celdas, segundo orden). Hechos también `cp(T)` y `k(T)` (frente al método de líneas, 0.25 K) y la orientación de fibra en `jax` (igual a `numpy` a 2e-16, 5 a 10 veces más rápida: 223 mil estados de 47 s a 4.7 s). Decisión: elementos lineales, no es una `physics` y sin axisimétrico (solo si aparece un caso: el cono del bebedero). Pendiente: aire comprimible y venteo parcial, `cp` con la cristalinidad, cristalización inducida por el flujo, empaque por etapas y alabeo con contracción por capa (bloque 10) y los datos DSC y PVT del material propio.
+
 ## Bloque 9. Llenado multifase (conjunto de nivel + Navier–Stokes)
 
 | Punto | Clase | Acción |

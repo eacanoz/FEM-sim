@@ -153,6 +153,8 @@ fill.setThermal(T_melt=230.0, T_mold=50.0, rho=970.0, cp=2000.0, k=0.22,
 | `rho`, `cp`, `k` | Densidad, calor específico y conductividad del fundido (constantes) | kg/m³, J/(kg·K), W/(m·K) |
 | `htc` | Coeficiente de transferencia con el molde (ver sección 3.4). `None`: pared a `T_mold`; `0`: adiabática | W/(m²·K) |
 | `T_noflow` | Temperatura de no flujo: celdas más frías quedan congeladas | °C |
+| `smooth_freeze` | `True`: la capa congelada se cuenta por la fracción de cada celda por debajo de `T_noflow` (temperatura lineal entre centros, extrapolada a la pared) y no por celdas enteras; por defecto `False` | |
+| `cp`, `k` | Números o funciones de la temperatura (°C, `numpy`): $c_p(T)$ y $k(T)$ del fundido en la conducción a través del espesor y en la energía de la cavidad | J/(kg K), W/(m K) |
 | `cells` | Número de celdas uniformes entre el plano medio y la pared, o bordes en (0, 1) (`edges=`) | — |
 | `viscous_heating` | Incluye el calentamiento viscoso | bool |
 
@@ -314,6 +316,17 @@ Ejecución (desde la raíz del proyecto):
   elemento). Por eso el frente se conoce con un volumen de control de precisión.
 - **Sin axisimétrico:** solo en el plano.
 - **Frente conocido a un volumen de control:** la posición del frente tiene la resolución de la malla; no es un frente
+  Con `fill(batch=...)` varios nodos del frente se llenan por paso: contra el llenado nodo a nodo, los tiempos de llenado quedan a 0.37 % del tiempo de llenado (rms), la
+  presión de entrada a 0.2 % y los pasos bajan 4.6 veces (disco con entrada central, lote 0.2).
+- **Capa congelada por celda o por fracción.** Cortada por celdas enteras (por defecto), la fluidez $S$ da un salto cada vez que una celda cruza `T_noflow`: con 12 celdas en el
+  medio espesor, la presión máxima de una placa baja en escalones de 1.2 % e incluso sube (rugosidad de 4.6 % al barrer la temperatura del molde), y frente a una losa con
+  solución exacta el error de $S$ llega a 37 % con 12 celdas (21 % con 24, 10 % con 48). Ese era el "ruido de 2 % de ciclo a ciclo de la presión máxima" que se atribuía a los lotes
+  del frente; **los lotes no tienen que ver** (la presión es la misma con `batch` 0, 0.1 y 0.5). Con `smooth_freeze=True` la presión cae linealmente (−0.15 % por kelvin, rugosidad de 0.001 %),
+  y el error de $S$ frente a la losa es de 5.5 %, 1.3 % y 0.35 % con 12, 24 y 48 celdas (segundo orden). Los ciclos de molde de `Test/test_cycle.py` lo usan: la presión máxima baja de forma
+  monótona y lisa a 0.5 %. El valor por defecto sigue siendo el corte por celda porque cambia los números de las pruebas térmicas existentes.
+- **$c_p$ y $k$ de la temperatura.** Retrasados un paso (se evalúan con la temperatura al inicio de la conducción: primer orden en el paso) y con la media armónica de $k$ entre celdas. Contra el método de líneas
+  de la misma ecuación (400 celdas, `solve_ivp`): con 24 celdas y paso 0.00625 s, error máximo de 0.25 K sobre un salto de 190 K, y la energía de la cavidad (integral de $\rho c_p$) a 4e-4 de la entalpía exacta.
+  La convección en el plano mezcla temperaturas, lo que conserva la energía solo con $c_p$ constante, y los canales de alimentación (`addRunners`) conservan los valores a `T_melt`. Falta $c_p$ con la cristalinidad $X$.
   sub-celda.
 - **Frente de aire:** el aire se supone que sale libremente (venteo), sin cálculo de la presión del aire ni de las
   burbujas.

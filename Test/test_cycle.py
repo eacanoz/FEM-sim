@@ -180,7 +180,7 @@ def real_filling():
     mesh = Mesh()
     mesh.generate2DMesh((0.03, 0.01), (12, 4), ElementType.quadrilateral)
     fill = HeleShawFilling(mesh, GAP, LAW, T=T_MELT)
-    fill.setThermal(T_MELT, T_COOLANT, RHO_M, CP_M, K_M, htc=5000.0, T_noflow=120.0, cells=12)
+    fill.setThermal(T_MELT, T_COOLANT, RHO_M, CP_M, K_M, htc=5000.0, T_noflow=120.0, cells=12, smooth_freeze=True)
     fill.addGate(mesh.boundary_edges(lambda x, y: x < 1e-9), float(np.sum(fill.volume)) / 0.4)
     return fill
 
@@ -188,9 +188,9 @@ def real_filling():
 def test_cycles_with_filling():
 
     """Cycles of a real filling (a plate 30 x 10 x 2 mm in 0.4 s, Cross-WLF melt) on a steel block 10 mm deep: the mold warms from cycle to cycle,
-    so the surface at the start rises (monotonic) and the peak pressure ends below the first one (it also carries the noise of the batches of
-    the front, 2 %), the cooling time grows, the plate is never a short shot, every cycle is ejected,
-    balances its energy to 1e-9 and the drift of the mold falls."""
+    so the surface at the start rises (monotonic) and the peak pressure falls from cycle to cycle (monotonic, and smooth to 0.5 %: with the frozen layer
+    cut by whole cells it went up and down by steps of 1.2 %, the 2 % of noise that was blamed on the batches of the front), the cooling time grows,
+    the plate is never a short shot, every cycle is ejected, balances its energy to 1e-9 and the drift of the mold falls."""
 
     mold_mesh = Mesh()
     mold_mesh.generate3DMesh((0.03, 0.01, 0.01), (12, 4, 20), ElementType.hexahedron, origin=(0.0, 0.0, -0.01))
@@ -205,6 +205,8 @@ def test_cycles_with_filling():
     note(f"{len(history)} cycles: peak pressure {np.array2string(pressure / 1e6, precision=3)} MPa, surface at the start {np.array2string(surface, precision=2)} C, "
          f"cooling {np.array2string(np.array([r['t_cool'] for r in history]), precision=2)} s, drift {np.array2string(drift, precision=2)} C")
     assert np.all(np.diff(surface) > 0) and pressure[-1] < pressure[0] and not any(r['short_shot'] for r in history)
+    assert np.all(np.diff(pressure) < 0), pressure
+    assert np.max(np.abs(pressure[2:] - 2 * pressure[1:-1] + pressure[:-2])) / pressure.mean() < 5e-3, pressure
     assert all(r['ejected'] and r['balance'] < 1e-9 for r in history) and np.all(np.diff(drift) < 0)
 
 

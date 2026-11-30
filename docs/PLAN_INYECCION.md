@@ -161,7 +161,7 @@ de viscosidad de 10⁴ no fue fiable), inyección asistida por gas o agua, sobre
   la diferencia), presión máxima, temperatura de la superficie al inicio y la deriva. `Test/test_cycle.py` (4). **Sin hacer:** acelerar el régimen (el modo lento decae a
   0.78 por ciclo: 26 ciclos; extrapolar o acoplar con un molde reducido), el empaque y la contracción dentro del ciclo con molde (`pack` no lleva todavía `setMold` probado), los
   canales de refrigeración con temperatura del refrigerante que sube (4c), el criterio de expulsión por rigidez (hoy temperatura), el ruido de 2 % en la presión de ciclo a ciclo
-  (lotes del frente: `batch=0` lo quitaría a costa de tiempo).
+  (no eran los lotes del frente sino el corte de la capa congelada por celdas: `setThermal(smooth_freeze=True)`, bloque 8 de `PLAN_LIMITACIONES.md`).
 - **Fase 4c hecha (2026-11-18): canales de refrigeración.** `Source/Pre_processing/MoldMesh.py`: `block_with_channels(size, [(p0, p1, d), ...], element_size)` malla con gmsh
   (OCC) un bloque menos cilindros con grupos `cavity` (cara superior z = 0), `channel_k` y `outer`. `Source/Physics/Cooling.py`: `Channel(points, d, flujo, T_in, coolant)` con
   Nusselt de Gnielinski (o Dittus–Boelter; laminar 3.66 con mezcla hasta Re = 4000) y propiedades constantes del agua; por estaciones de cinco diámetros el refrigerante se

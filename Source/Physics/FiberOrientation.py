@@ -14,8 +14,16 @@
 # `FolgarTucker.advance` integrates the equation over dt for any number of states at once (arrays (..., 3, 3)) with Runge-Kutta 4 in
 # substeps of at most `max_strain` of strain gamma_dot dt (a power of two of them for each state, from its own strain), keeping the trace
 # at 1. A4 : D is evaluated in closed form (no 3x3x3x3 array). SI units.
+#
+# With many states and substeps (a part of 10^4 nodes with 20 cells across the gap: 2 10^5 tensors, each of them with up to hundreds of substeps) numpy
+# spends its time in the overhead of its operations; the same Runge-Kutta in jax (jit, `lax.fori_loop`, states padded to a power of two so that few
+# shapes compile) is some ten times faster. `FolgarTucker(jit='auto')` uses it when the work is large; jit=False keeps numpy (the reference).
 
 import numpy as np
+
+import jax
+jax.config.update("jax_enable_x64", True)
+import jax.numpy as jnp
 
 _I = np.eye(3)
 
@@ -91,17 +99,75 @@ def velocity_gradient_shear(direction, normal, gamma_dot):
     return np.asarray(gamma_dot, dtype=float)[..., None, None] * e[..., :, None] * n[..., None, :]
 
 
+def _contract_jax(kind, A, D):
+
+    """A4 : D in closed form with jax, for the closures 'linear', 'quadratic' and 'hybrid' (as contract_linear, contract_quadratic and contract_hybrid)."""
+
+    I = jnp.eye(3)
+    trD = jnp.trace(D, axis1=-2, axis2=-1)[..., None, None]
+    AD = jnp.einsum('...ij,...ij->...', A, D)[..., None, None]
+    DA = A @ D
+    linear = -(1.0 / 35.0) * (I * trD + 2.0 * D) + (1.0 / 7.0) * (A * trD + I * AD + 2.0 * (DA + jnp.swapaxes(DA, -1, -2)))
+    quadratic = A * AD
+    if kind == 'linear':
+        return linear
+    if kind == 'quadratic':
+        return quadratic
+    f = jnp.clip(1.0 - 27.0 * jnp.linalg.det(A), 0.0, 1.0)[..., None, None]
+    return (1.0 - f) * linear + f * quadratic
+
+
+def _rate_jax(kind, A, L, xi, C_I):
+    LT = jnp.swapaxes(L, -1, -2)
+    D, W = 0.5 * (L + LT), 0.5 * (L - LT)
+    gamma = jnp.sqrt(2.0 * jnp.einsum('...ij,...ij->...', D, D))
+    DA = D @ A
+    return (W @ A - A @ W + xi * (DA + jnp.swapaxes(DA, -1, -2) - 2.0 * _contract_jax(kind, A, D))
+            + 2.0 * C_I * gamma[..., None, None] * (jnp.eye(3) - 3.0 * A))
+
+
+from functools import partial
+
+
+@partial(jax.jit, static_argnames=('kind', 'steps'))
+def _advance_jax(kind, steps, A, L, h, xi, C_I):
+
+    """`steps` Runge-Kutta 4 steps of size h on the states A (n, 3, 3) in the velocity gradients L."""
+
+    def body(_, B):
+        k1 = _rate_jax(kind, B, L, xi, C_I)
+        k2 = _rate_jax(kind, B + 0.5 * h * k1, L, xi, C_I)
+        k3 = _rate_jax(kind, B + 0.5 * h * k2, L, xi, C_I)
+        k4 = _rate_jax(kind, B + h * k3, L, xi, C_I)
+        return B + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+
+    return jax.lax.fori_loop(0, steps, body, A)
+
+
 class FolgarTucker:
 
     """dA/dt of the Folgar-Tucker equation for fibres of aspect ratio r (xi = (r^2 - 1)/(r^2 + 1)) and interaction coefficient C_I."""
 
-    def __init__(self, aspect_ratio, C_I=0.0, closure='hybrid', max_strain=0.02):
+    JIT_WORK = 20000          # substeps x states from which jit='auto' compiles: below it numpy is quicker than a compilation
+
+    def __init__(self, aspect_ratio, C_I=0.0, closure='hybrid', max_strain=0.02, jit='auto'):
+
+        """jit: 'auto' (jax when states x substeps exceed JIT_WORK and the closure is one of the named ones), True (always, for the named closures) or
+        False (numpy)."""
+
+        self.jit = jit
         self.r = float(aspect_ratio)
         self.xi = (self.r ** 2 - 1.0) / (self.r ** 2 + 1.0)
         self.C_I = float(C_I)
+        self.closure_name = closure if isinstance(closure, str) else None            # a closure that is a function runs in numpy
         self.closure = CLOSURES[closure] if isinstance(closure, str) else closure
         self._contract = CONTRACTIONS.get(closure) if isinstance(closure, str) else None
         self.max_strain = float(max_strain)
+
+    def _use_jax(self, work):
+        if self.closure_name is None or self.jit is False:
+            return False
+        return True if self.jit is True else work >= self.JIT_WORK
 
     def rate(self, A, L):
 
@@ -135,12 +201,18 @@ class FolgarTucker:
             steps = 2 ** int(k)
             h = dt / steps
             B, M = Af[m], Lf[m]
-            for _ in range(steps):
-                k1 = self.rate(B, M)
-                k2 = self.rate(B + 0.5 * h * k1, M)
-                k3 = self.rate(B + 0.5 * h * k2, M)
-                k4 = self.rate(B + h * k3, M)
-                B = B + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
+            if self._use_jax(len(B) * steps):
+                n = len(B)
+                size = max(64, 1 << int(np.ceil(np.log2(n))))                       # padded to a power of two: few shapes to compile
+                pad = np.concatenate([np.arange(n), np.zeros(size - n, dtype=int)])
+                B = np.asarray(_advance_jax(self.closure_name, steps, jnp.asarray(B[pad]), jnp.asarray(M[pad]), h, self.xi, self.C_I))[:n]
+            else:
+                for _ in range(steps):
+                    k1 = self.rate(B, M)
+                    k2 = self.rate(B + 0.5 * h * k1, M)
+                    k3 = self.rate(B + 0.5 * h * k2, M)
+                    k4 = self.rate(B + h * k3, M)
+                    B = B + h / 6.0 * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
             Af[m] = B
         A = Af.reshape(shape)
         A = 0.5 * (A + np.swapaxes(A, -1, -2))

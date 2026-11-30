@@ -156,11 +156,15 @@ class GapFluidity:
         return 2.0 * b * np.sum(self.ws * z ** 2 / eta, axis=-1)
 
 
-def _thermal_kernel(law, edges, T_noflow):
+def _thermal_kernel(law, edges, T_noflow, smooth=False):
 
     """A jitted f(b, G, Tc, guess) -> S, dS/dG, the flow of each cell (integral of u over it), the heating of each cell (mean eta
     gamma_dot^2), the shear rates, for elements of half gap b, mean |grad p| G and cell temperatures Tc (nel, ncells), from the shear rates
-    `guess` (nel, ncells, 2) where positive (the previous call: Newton then takes a few steps). edges: the cell edges on (0, 1)."""
+    `guess` (nel, ncells, 2) where positive (the previous call: Newton then takes a few steps). edges: the cell edges on (0, 1).
+
+    A cell colder than T_noflow is frozen. By default the cut is by cell: S jumps each time a cell crosses T_noflow (about 1 % of the pressure of
+    a plate of 12 cells across the half gap, whose peak pressure then goes up in steps). smooth=True takes instead the fraction of every cell that
+    is above T_noflow, with the temperature linear between the centres of the cells: the frozen layer grows continuously."""
 
     import jax
     jax.config.update("jax_enable_x64", True)
@@ -171,14 +175,38 @@ def _thermal_kernel(law, edges, T_noflow):
     zq = lo[:, None] + d[:, None] * 0.5 * (x + 1.0)                       # (ncells, 2) on (0, 1)
     wq = d[:, None] * 0.5 * w
     frozen_below = -np.inf if T_noflow is None else float(T_noflow)
+    fb = max(frozen_below, -1e300)
+    centre = 0.5 * (edges[:-1] + edges[1:])
+    d_in, d_out = centre - edges[:-1], edges[1:] - centre                  # the half cells towards the mid-plane and towards the wall
+    at_edge = (edges[1:-1] - centre[:-1]) / (centre[1:] - centre[:-1])     # where the edge between two cells falls between their centres
+    to_wall = (edges[-1] - centre[-1]) / (centre[-1] - centre[-2]) if len(centre) > 1 else 0.0
+
+    def flowing(Ta, Tb):
+
+        """Fraction of a segment, along which T is linear from Ta to Tb, that is at or above T_noflow."""
+
+        hi, lo = jnp.maximum(Ta, Tb), jnp.minimum(Ta, Tb)
+        return jnp.clip((hi - fb) / jnp.maximum(hi - lo, 1e-30), 0.0, 1.0)
+
+    def melt_fraction(Tc):
+
+        """Fraction of every cell (nel, ncells) above T_noflow, T linear between the centres (the mid-plane and the wall: the end values)."""
+
+        edge = Tc[:, :-1] + at_edge * (Tc[:, 1:] - Tc[:, :-1])              # T at the edges between cells
+        wall = Tc[:, -1:] + to_wall * (Tc[:, -1:] - Tc[:, -2:-1]) if len(centre) > 1 else Tc[:, -1:]   # the profile goes on to the wall: a constant
+        T_in = jnp.concatenate([Tc[:, :1], edge], axis=1)                    # half cell there would make the cut jump when the wall cell crosses
+        T_out = jnp.concatenate([edge, wall], axis=1)
+        return (d_in * flowing(T_in, Tc) + d_out * flowing(Tc, T_out)) / (d_in + d_out)
 
     def kernel(b, G, Tc, guess, solid):
         z = b[:, None, None] * zq
         wz = b[:, None, None] * wq
         T = jnp.broadcast_to(Tc[:, :, None], z.shape)
         tau = z * G[:, None, None]
-        melt = (T >= frozen_below) & ~solid[:, :, None]                         # solid: crystallized beyond X_noflow
-        Ts = jnp.where(melt, T, jnp.maximum(frozen_below, -1e300))           # a frozen cell: its viscosity at the no-flow temperature
+        cut = melt_fraction(Tc) if smooth and frozen_below > -np.inf else (Tc >= frozen_below).astype(Tc.dtype)
+        omega = (cut * ~solid)[:, :, None]                                     # the flowing fraction of each cell; solid: crystallized beyond X_noflow
+        melt = omega > 0.0
+        Ts = jnp.where(melt & (T >= fb), T, fb)                              # a frozen cell: its viscosity at the no-flow temperature
         tau_s = jnp.maximum(tau, 1e-300)
 
         def stress(g):
@@ -196,9 +224,10 @@ def _thermal_kernel(law, edges, T_noflow):
         g = jnp.where((tau > 0) & melt, g, 0.0)
         eta, deta = jax.jvp(lambda gg: law(gg ** 2, Ts), (g,), (jnp.ones_like(g),))
         slope = eta + g * deta                                                   # dtau / dgamma_dot
-        S = 2.0 * jnp.sum(jnp.where(melt, wz * z ** 2 / eta, 0.0), axis=(1, 2))
-        dq = 2.0 * jnp.sum(jnp.where(melt, wz * z ** 2 / slope, 0.0), axis=(1, 2))
+        S = 2.0 * jnp.sum(jnp.where(melt, omega * wz * z ** 2 / eta, 0.0), axis=(1, 2))
+        dq = 2.0 * jnp.sum(jnp.where(melt, omega * wz * z ** 2 / slope, 0.0), axis=(1, 2))
         dS = jnp.where(G > 1e-300, (dq - S) / jnp.maximum(G, 1e-300), 0.0)
+        wz = omega * wz                                                           # the flowing part of each cell
         through = jnp.sum(wz * g, axis=2)                                         # integral of gamma_dot over each cell
         above = jnp.cumsum(through[:, ::-1], axis=1)[:, ::-1] - through           # u at the top of each cell (u = 0 at the wall)
         flow = b[:, None] * d * above + jnp.sum(wz * (z - b[:, None, None] * lo[:, None]) * g, axis=2)
@@ -426,12 +455,19 @@ class HeleShawFilling:
         self._links = sp.csr_matrix((vals, (rows, cols)), shape=(m, len(self.xy)))
         self._link_parts = (src, tri, w)
 
-    def setThermal(self, T_melt, T_mold, rho, cp, k, htc=None, T_noflow=None, cells=20, viscous_heating=True, edges=None):
+    def setThermal(self, T_melt, T_mold, rho, cp, k, htc=None, T_noflow=None, cells=20, viscous_heating=True, edges=None, smooth_freeze=False):
 
         """Temperature across the gap: melt injected at T_melt, mold wall at T_mold through the heat transfer coefficient htc [W/m2K]
-        (None: the wall at T_mold; 0: adiabatic). rho [kg/m3], cp [J/kgK], k [W/mK] of the melt, constant. T_noflow: cells colder than it
+        (None: the wall at T_mold; 0: adiabatic). rho [kg/m3] of the melt, constant; cp [J/kgK] and k [W/mK]: numbers, or functions of the
+        temperature [C] written with numpy (cp(T), k(T), evaluated on the temperature of each cell at the start of the conduction step: lagged,
+        first order in the step). They act in the conduction across the gap and in the heat content of the cavity (cavity_energy integrates
+        rho cp(T)); the convection in the plane mixes temperatures, which keeps the energy only when cp is constant, and the runners of
+        addRunners keep the values at T_melt. T_noflow: cells colder than it
         are frozen. cells: uniform cells across the half gap, or their edges on (0, 1) (refined towards the wall at 1). The viscosity law
-        must then take the temperature: a Rheology law, or a callable eta(gamma_dot^2, T) written with jax.numpy."""
+        must then take the temperature: a Rheology law, or a callable eta(gamma_dot^2, T) written with jax.numpy.
+        smooth_freeze: the frozen layer by the fraction of each cell below T_noflow (the temperature linear between cell centres) instead of by
+        whole cells: the pressure no longer jumps about 1 % every time a cell freezes (the 2 % of noise of the peak pressure from cycle to cycle
+        of a mold, which is not due to the batches of the front)."""
 
         from Source.Physics.Rheology import ViscosityLaw
         law = self.law
@@ -440,12 +476,21 @@ class HeleShawFilling:
         else:
             fn = law
         edges = np.linspace(0.0, 1.0, cells + 1) if edges is None else np.asarray(edges, dtype=float)
+        cp_fn, k_fn = (cp if callable(cp) else None), (k if callable(k) else None)
+        cp0 = float(cp(T_melt)) if cp_fn is not None else float(cp)
+        k0 = float(k(T_melt)) if k_fn is not None else float(k)
+        enthalpy = None
+        if cp_fn is not None:                                                    # h(T) = integral of rho cp, to take the energy of the cavity
+            grid = np.arange(-100.0, 700.0 + 0.05, 0.1)
+            cumulative = np.concatenate([[0.0], np.cumsum(0.5 * (cp_fn(grid[1:]) + cp_fn(grid[:-1])) * np.diff(grid))]) * float(rho)
+            enthalpy = lambda T: np.interp(T, grid, cumulative - np.interp(0.0, grid, cumulative))
         disc = self.disc
         area = _scatter_vector(disc, np.einsum('eg,gi->ei', disc.detJw, disc.N), disc.conn)
         weights = np.einsum('eg,gi->ei', disc.detJw * self.h, disc.N)                      # integral N_i h over each element
-        self.thermal = dict(T_melt=float(T_melt), T_mold=float(T_mold), rhocp=float(rho) * float(cp), rho=float(rho), k=float(k),
+        self.thermal = dict(T_melt=float(T_melt), T_mold=float(T_mold), rhocp=float(rho) * cp0, rho=float(rho), k=k0, cp_fn=cp_fn, k_fn=k_fn,
+                            enthalpy=enthalpy,
                             htc=None if htc is None else float(htc), T_noflow=T_noflow, heating=bool(viscous_heating),
-                            edges=edges, dz=np.diff(edges), kernel=_thermal_kernel(fn, edges, T_noflow),
+                            edges=edges, dz=np.diff(edges), kernel=_thermal_kernel(fn, edges, T_noflow, bool(smooth_freeze)),
                             b_node=self.volume / (2.0 * area), weights=weights)
         self.T = np.full((len(self.xy), len(edges) - 1), float(T_melt))
         return self
@@ -1045,7 +1090,15 @@ class HeleShawFilling:
         b = th['b_node'][melt]
         h = b[:, None] * dz
         k, rc = th['k'], th['rhocp']
-        a = k / (0.5 * (h[:, 1:] + h[:, :-1]))                                              # between cell centres
+        if th.get('cp_fn') is not None:
+            rc = th['rho'] * np.asarray(th['cp_fn'](self.T[melt]), dtype=float)               # (columns, cells), on the temperature of the step
+        if th.get('k_fn') is not None:
+            k = np.asarray(th['k_fn'](self.T[melt]), dtype=float)
+        if np.ndim(k) == 2:                                                                 # k(T): the harmonic mean between cells
+            a = 2.0 * k[:, 1:] * k[:, :-1] / (k[:, 1:] + k[:, :-1]) / (0.5 * (h[:, 1:] + h[:, :-1]))
+            k = k[:, -1]
+        else:
+            a = k / (0.5 * (h[:, 1:] + h[:, :-1]))                                          # between cell centres
         wall = 1.0 / (0.5 * h[:, -1] / k + (0.0 if th['htc'] is None else (np.inf if th['htc'] == 0 else 1.0 / th['htc'])))
         lower = np.zeros_like(h); upper = np.zeros_like(h)
         lower[:, 1:] = -a; upper[:, :-1] = -a
@@ -1133,7 +1186,8 @@ class HeleShawFilling:
         th = self.thermal
         area = (self.mold['area'] if getattr(self, 'mold', None) is not None else
                 _scatter_vector(self.disc, np.einsum('eg,gi->ei', self.disc.detJw, self.disc.N), self.disc.conn) / self.share)
-        column = th['rhocp'] * th['b_node'] * (self.T @ th['dz'])
+        column = (th['rhocp'] * th['b_node'] * (self.T @ th['dz']) if th.get('enthalpy') is None
+                  else th['b_node'] * (th['enthalpy'](self.T) @ th['dz']))
         return float(np.sum(area * np.minimum(self.fill_factor, 1.0) * column))
 
     def cool(self, duration, dt, until=None):
