@@ -172,6 +172,8 @@ Hecho cuando: el frente multinodo da el mismo tiempo de llenado a 0.5 % y el rui
 
 Hecho cuando: la carcasa de Cadmould se compara con el multifase y con Hele-Shaw, con el error de cada uno medido.
 
+**Estado: medido, sin cumplir el criterio (2026-11-30).** El error de la pared no se corrigió: es de primer orden y se midió (el flujo ve +3.2 % de fundido de más con 12 elementos y +1.7 % con 24; `MoldFilling.wall_excess()` lo informa), y un cuarto intento (transportar con la velocidad tangencial de la primera capa interior) empeora (pendiente +5.5 %, exceso 6.0 % con 10 elementos). Hallazgo nuevo: con 8 a 10 elementos de alto la curva presión–frente no es lineal (pendiente por tramos de −41 % a +27 %), y el +2.2 % que se citaba era un ajuste global afortunado (+3.2 % en realidad); hace falta 12 o más. La comparación de la carcasa con el multifase no es abordable hoy (millones de elementos 3D, térmico 3D no fiable); con Hele-Shaw ya existe. Decisión: aire atrapado y venteo parcial, `viscous_projection = False` (en 3D el esfuerzo recuperado rompía la invariancia en z) y la interfaz ALE de dos fluidos (M3, solo si el multifase de mezcla no basta).
+
 ## Bloque 10. Soplado, alabeo y cristalización en la pared (la más compleja)
 
 | Punto | Clase | Acción |

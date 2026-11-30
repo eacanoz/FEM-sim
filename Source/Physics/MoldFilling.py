@@ -91,6 +91,30 @@ class MoldFilling:
         phi = np.array(self.ls.phi) if self.wall is None else self.ls.apply_wall_average(self.wall, self.ls.phi)
         self.phase.var['phi'].updateField(phi)
 
+    def seen_volume(self):
+
+        """Volume of melt [m2, or m3 per radian if axisymmetric] that the FLOW sees: the integral of phi with the wall nodes at the mean of their
+        neighbours (the phase of _sync). volume of the history is the integral of the level set itself, which is what conserves the mass (it
+        follows what enters); this one is larger, by about the share of the wall nodes, h / H: the first order error of the wall (see
+        LevelSet.wall_average and docs/fisicas/llenado_multifase.md)."""
+
+        phi = np.array(self.ls.phi) if self.wall is None else self.ls.apply_wall_average(self.wall, self.ls.phi)
+        return float(self.ls.volume(phi))
+
+    def wall_excess(self, volume_in=None):
+
+        """The relative excess of the melt that the flow sees over the one that came in, (seen - initial) / entered - 1, an estimate of the error of the wall
+        (about 4 % with 10 elements across the section, 2 % with 20, 1 % with 40: first order). volume_in: what entered since the start (default: the
+        integral of the flow rate of the history); the initial melt is the first volume minus what entered in the first step."""
+
+        if not self.history:
+            return 0.0
+        if volume_in is None:
+            t = np.r_[0.0, [h['t'] for h in self.history]]
+            volume_in = float(np.sum([h['flow_in'] * dt for h, dt in zip(self.history, np.diff(t))]))
+        initial = self.history[0]['volume'] - self.history[0]['flow_in'] * self.history[0]['t']
+        return (self.seen_volume() - initial) / volume_in - 1.0
+
     def solve_flow(self):
         self._sync()
         self.model.solve()
@@ -133,7 +157,8 @@ class MoldFilling:
         self.ls.advance(u, dt, fixed=(self.gate, np.ones(len(self.gate))), conservative=True)
         self.ls.reinitialize(steps=reinit_steps)
         self.t += dt
-        self.history.append({'t': self.t, 'volume': self.ls.volume(), 'p_gate': float(p[self.gate].mean()), 'speed': float(speed), 'flow_in': self.flow_in})
+        self.history.append({'t': self.t, 'volume': self.ls.volume(), 'p_gate': float(p[self.gate].mean()), 'speed': float(speed), 'flow_in': self.flow_in,
+                             'volume_seen': self.seen_volume()})
         return dt
 
     def run(self, until=None, max_steps=100000, cfl=0.5, reinit_steps=2, on_step=None):

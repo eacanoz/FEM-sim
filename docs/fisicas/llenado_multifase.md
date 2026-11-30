@@ -33,6 +33,7 @@ filling.history                                              # t, volumen, p en 
 - **Heaviside afilado en la viscosidad** (`sharpness = 3`): con media armónica y razón 1e-3, las colas de `φ` (1e-2 a 1e-3 a unos pocos `ε` del frente) ya ablandan el fundido, y el frente efectivo queda lejos de `φ = 1/2`.
 - **Forma conservativa del transporte** (`φ div u`): la velocidad de elementos Q1/P1 con PSPG no es solenoidal; la forma advectiva perdía un 3 % del volumen.
 - **La pared** es el límite. Con `u = 0` el transporte no moja los nodos de la pared y la capa de aire pegada a ella lubrica el flujo (presión −15 %). Fijar `φ` de la pared tras cada paso crea fundido (+17 % de volumen); corregirlo con un desplazamiento global de la interfaz, o atar los nodos dentro del sistema, dio dedos de aire o ruido (±25 %). Se usa un `φ` de pared igual a la media de sus vecinos solo en la viscosidad (`LevelSet.wall_average`) y el conjunto de nivel queda intacto. Consecuencia: el fundido de los nodos de la pared no entra en la integral de `φ`, y el frente interior va más rápido, de primer orden (+8 % con 10 elementos de alto, +5 % con 20).
+  **Medido (bloque 9):** el fundido que ve el flujo es más que el que entró en +3.2 % con 12 elementos de alto y +1.7 % con 24 (cociente 1.91: primer orden), la masa del conjunto de nivel sigue lo que entra a 4e-4, y el frente del flujo va a 1.074 U y 1.044 U. `filling.wall_excess()` da ese exceso sin conocer la respuesta, y el historial lleva `volume_seen`. **Cuarto intento, descartado:** transportar el frente con la velocidad tangencial de la primera capa interior en los nodos de la pared (para que el fundido la moje y la masa se cuente entera): con 10 elementos la pendiente de presión sube de +3.2 % a +5.5 % y el fundido que ve el flujo de 3.8 % a 6.0 %; con 20, de −2.0 % a −1.7 % y de 2.0 % a 2.6 %. Y sin el promedio de pared (el flujo ve el conjunto de nivel tal cual) la capa de aire de la pared lubrica y la pendiente cae −37 % (10) y −26 % (20).
 
 ## 4. Validación (`Test/test_mold_filling.py`, 5 pruebas)
 
@@ -40,7 +41,7 @@ Rendija 2 × 0.5, entrada parabólica de velocidad media `U = 1`, `μ = 2`, 10 e
 
 | Caso | Resultado |
 |---|---|
-| Pendiente de `p` en la compuerta frente a la posición del frente, aire 1e-3 | +2.2 % de la lubricación `12 μ U/H²` |
+| Pendiente de `p` en la compuerta frente a la posición del frente, aire 1e-3 | +3.2 % de la lubricación `12 μ U/H²` con 10 elementos (coincidencia de un ajuste global: **por tramos va de −27 % a +19 %**); estable desde 12 elementos: −3.2 % (12) y −0.2 % (24), por tramos dentro de ±5 % |
 | Ley de potencia `n = 0.5`, `dp/dx = 2 τ_w/H` | +0.85 % |
 | Masa: integral de `φ` frente a lo que entra | 1e-4 de la cavidad |
 | Condición cinemática del frente `(u − U e_x)·n` | media 0.09 U: frente estacionario de flujo de fuente |
@@ -92,5 +93,9 @@ encuentran detrás del obstáculo y el aire de la estela queda atrapado (es inco
 caudal se reparte 0.495 / 0.495 de Q, el frente es simétrico (media 0.013 de `phi`) y la masa se conserva a 5e-4. No hay referencia externa de la posición de la soldadura.
 
 ## 8. Límites
+
+**Resolución mínima.** Con 8 a 10 elementos en el espesor, la presión de la compuerta frente a la posición del frente no es una recta (el flujo de fuente del frente no se ha establecido: la pendiente de tres tramos de 0.5 cambia en más de 0.4 de la lubricación; con 12 elementos, en menos de 0.08). `Test/test_mold_filling_limits.py` (2 pruebas).
+
+**Frente a Hele-Shaw y a Cadmould.** El multifase resuelve la sección completa (Stokes en el plano de la sección), `HeleShawFilling` promedia el espesor. Para una rendija newtoniana ambos tienen la lubricación como límite, y la comparación con temperatura (gradiente a 5–8 mm frente a `HeleShawFilling` térmico: +3.7 % con 12 elementos, +1.1 % con 16) ya estaba. La carcasa de Cadmould (22 cm³, paredes de 1 mm, 11 183 nodos en doble superficie) sí se compara con Hele-Shaw (`docs/PLAN_INYECCION.md`: tiempo por volumen a 0.6 %, presión de entrada 0.79 a 0.88 de la de Cadmould), **pero no con el multifase**: exigiría una malla 3D con al menos 12 elementos en el espesor de 1 mm sobre una pieza de más de 100 mm (millones de elementos), con el 3D que hoy solo está probado en hexaedros y con un térmico 3D que diverge con 8 elementos en el espesor.
 
 Q1/P1 (Taylor–Hood sin probar; plano, axisimétrico y 3D con hexaedros probados); sin línea de soldadura, 3D (M6), aire atrapado ni venteo parcial; la forma del frente no se ha comparado con una referencia de la literatura ni con `HeleShawFilling` (la pendiente de la lubricación es su límite newtoniano); el error de la pared es de primer orden (atar los nodos de la pared dentro del sistema se reintentó y deja una capa estancada); el sistema se reconstruye en cada paso (≈ 0.1 s por paso con 400 elementos, 0.5 s con 1 400 en el caso térmico). Si la razón de viscosidades resulta ser el límite, el siguiente paso es el dominio activo de [PLAN_MULTIFASE](../PLAN_MULTIFASE.md).
