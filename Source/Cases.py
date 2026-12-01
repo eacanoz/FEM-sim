@@ -45,6 +45,7 @@ import numpy as np
 
 REQUIRED = object()
 CASE_TYPES = {}
+PROGRESS = False          # True: the cases that can print their progress do (the server of femsim/server sets it in its workers)
 
 
 def case_type(name):
@@ -414,7 +415,7 @@ class InjectionCaseCase:
         m, g, p = params['material'], params['geometry'], params['process']
         case = InjectionCase.plate(m['file'], fill_time=p['fill_time'], T_melt=p['T_melt'], T_mold=p['T_mold'], thermal=p['thermal'],
                                    htc=p['htc'], batch=p['batch'], rho=m['rho'], Cp=m['Cp'], k=m['k'], **g)
-        results = case.run()
+        results = case.run(progress=PROGRESS)
 
         if params['output']['plot']:
             import matplotlib

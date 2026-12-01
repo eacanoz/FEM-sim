@@ -1,0 +1,189 @@
+"""HTTP API of femsim for the graphical interface (web, or the desktop shell around it).
+
+    python -m femsim.server [--host 127.0.0.1] [--port 8765] [--workspace DIR] [--frontend DIR]
+
+Endpoints (JSON unless said; every one under /api):
+
+    GET    /health                      version and workspace
+    GET    /case-types                  the types of case with their sections and keys (femsim/server/schema.py)
+    GET    /materials                   names of the material library
+    GET    /examples                    the case files of examples/casos as dictionaries
+    POST   /validate                    {case | toml, overrides} -> the runs it would do (a sweep expands), or 422 naming the key
+    POST   /runs                        {case | toml, overrides} -> 201 with the run; it solves in its own process
+    GET    /runs                        every run, newest first
+    GET    /runs/{id}                   state, case and, when done, the records of the results
+    GET    /runs/{id}/events            server-sent events: log lines, status changes, result/error (Last-Event-ID resumes)
+    POST   /runs/{id}/cancel            stops it
+    DELETE /runs/{id}                   deletes the run and its files (it must have ended)
+    GET    /runs/{id}/files             files written by the run
+    GET    /runs/{id}/files/{path}      one file
+
+The server holds no state beyond the workspace folder (see runs.py), so it can restart and the runs are still there. It listens on
+127.0.0.1 by default: it runs whatever case it is given, so do not expose it to a network without adding authentication first.
+"""
+
+import asyncio
+import json
+import os
+import tomllib
+from contextlib import asynccontextmanager
+from typing import Any, Optional
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+from Source import Cases
+
+from . import schema
+from .runs import FINAL, RunManager
+
+
+class CaseRequest(BaseModel):
+
+    case: Optional[dict[str, Any]] = None          # the case as a dictionary (what a TOML file holds)...
+    toml: Optional[str] = None                     # ...or the text of the TOML file
+    overrides: list[str] = []                      # 'section.key=value', as --set
+
+
+def _checked(request):
+
+    """(case dictionary, runs the case expands to) or HTTP 422 with the message of Cases (it names the file and the key)."""
+
+    if (request.case is None) == (request.toml is None):
+        raise HTTPException(422, "Indique 'case' o 'toml' (uno de los dos).")
+
+    try:
+        data = request.case if request.case is not None else tomllib.loads(request.toml)
+    except tomllib.TOMLDecodeError as error:
+        raise HTTPException(422, f"TOML invalido ({error}).") from None
+
+    try:
+        runs = Cases.run_case(data, overrides=request.overrides, dry_run=True)
+        from Source.Material import material
+        for run in runs:
+            name = run['params'].get('material', {}).get('file')
+            if name:
+                material._find(name)
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(422, str(error)) from None
+
+    # the dictionary that is stored is the one with the overrides already applied: the run does not apply them twice
+    data = dict(data)
+    for assignment in request.overrides:
+        Cases.apply_override(data, assignment)
+
+    return data, runs
+
+
+def create_app(workspace=None, frontend=None, max_parallel=1, origins=()):
+
+    manager = RunManager(workspace, max_parallel=max_parallel)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        yield
+        manager.shutdown()                                        # the runs still going are stopped with the server
+
+    app = FastAPI(title='femsim', description='Servidor local de FEM-sim', docs_url='/api/docs', openapi_url='/api/openapi.json',
+                  lifespan=lifespan)
+    app.state.manager = manager
+
+    if origins:                                                   # a frontend served elsewhere (the Vite server of development)
+        app.add_middleware(CORSMiddleware, allow_origins=list(origins), allow_methods=['*'], allow_headers=['*'])
+
+    def find(run_id):
+        run = manager.get(run_id)
+        if run is None:
+            raise HTTPException(404, f"No existe la ejecucion {run_id!r}.")
+        return run
+
+    @app.get('/api/health')
+    def health():
+        import femsim
+        return {'ok': True, 'version': femsim.__version__, 'workspace': manager.workspace}
+
+    @app.get('/api/case-types')
+    def case_types():
+        return schema.case_types_schema()
+
+    @app.get('/api/materials')
+    def materials():
+        return schema.materials()
+
+    @app.get('/api/examples')
+    def examples():
+        return schema.examples()
+
+    @app.post('/api/validate')
+    def validate(request: CaseRequest):
+        data, runs = _checked(request)
+        return {'valid': True, 'type': data['type'], 'name': runs[0]['name'], 'runs': [{'sweep': r['sweep'], 'params': r['params']} for r in runs]}
+
+    @app.post('/api/runs', status_code=201)
+    def create_run(request: CaseRequest):
+        data, runs = _checked(request)
+        run = manager.start(data, name=runs[0]['name'], case_type=data['type'], runs=len(runs))
+        return run.detail()
+
+    @app.get('/api/runs')
+    def list_runs():
+        return manager.list()
+
+    @app.get('/api/runs/{run_id}')
+    def get_run(run_id: str):
+        return find(run_id).detail()
+
+    @app.get('/api/runs/{run_id}/events')
+    async def run_events(run_id: str, request: Request):
+
+        run = find(run_id)
+        last = request.headers.get('last-event-id')
+        index = int(last) + 1 if last and last.isdigit() else 0
+
+        async def stream():
+            nonlocal index
+            while True:
+                while index < len(run.events):
+                    event = run.events[index]
+                    yield f"id: {index}\nevent: {event['type']}\ndata: {json.dumps(event, ensure_ascii=False)}\n\n"
+                    index += 1
+                if run.status in FINAL and index >= len(run.events):
+                    return
+                if await request.is_disconnected():
+                    return
+                await asyncio.sleep(0.2)
+
+        return StreamingResponse(stream(), media_type='text/event-stream',
+                                 headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
+
+    @app.post('/api/runs/{run_id}/cancel')
+    def cancel_run(run_id: str):
+        find(run_id)
+        return manager.cancel(run_id).detail()
+
+    @app.delete('/api/runs/{run_id}', status_code=204)
+    def delete_run(run_id: str):
+        find(run_id)
+        try:
+            manager.delete(run_id)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+
+    @app.get('/api/runs/{run_id}/files')
+    def run_files(run_id: str):
+        return find(run_id).files()
+
+    @app.get('/api/runs/{run_id}/files/{path:path}')
+    def run_file(run_id: str, path: str):
+        full = find(run_id).file_path(path)
+        if full is None:
+            raise HTTPException(404, f"No existe el archivo {path!r} en la ejecucion.")
+        return FileResponse(full)
+
+    if frontend and os.path.isdir(frontend):                      # the built interface, served by the same process (desktop shell)
+        app.mount('/', StaticFiles(directory=frontend, html=True), name='frontend')
+
+    return app

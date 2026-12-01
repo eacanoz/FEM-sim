@@ -102,6 +102,7 @@ SUITES = [
     "Test/test_monitoring.py",
     "Test/test_material_files.py",
     "Test/test_cases.py",
+    "Test/test_server.py",
     "Test/test_applications.py",
     "Test/test_viewer_report.py",
     "Test/test_post_plot.py",
