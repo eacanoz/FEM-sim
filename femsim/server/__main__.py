@@ -1,7 +1,6 @@
 """python -m femsim.server: starts the local server of the interface."""
 
 import argparse
-import os
 import sys
 
 
@@ -20,15 +19,12 @@ def main(argv=None):
 
     try:
         import uvicorn
-        from .app import create_app
+        from .app import create_app, default_frontend
     except ImportError as error:
         print(f"femsim.server: {error}. Instale las dependencias: pip install femsim[server]", file=sys.stderr)
         return 2
 
-    frontend = args.frontend
-    if frontend is None:
-        built = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'frontend', 'dist')
-        frontend = built if os.path.isdir(built) else None
+    frontend = args.frontend or default_frontend()
 
     app = create_app(args.workspace, frontend=frontend, max_parallel=args.jobs, origins=args.cors)
     print(f"femsim: http://{args.host}:{args.port}" + ("" if frontend else "  (sin interfaz: compile frontend con npm run build; la API esta en /api/docs)"), flush=True)

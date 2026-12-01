@@ -86,6 +86,14 @@ def _checked(request):
     return data, runs
 
 
+def default_frontend():
+
+    """The built interface (frontend/dist) next to the package, in the repository or inside the bundle of the desktop app; None if absent."""
+
+    built = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'frontend', 'dist')
+    return built if os.path.isdir(built) else None
+
+
 def create_app(workspace=None, frontend=None, max_parallel=1, origins=()):
 
     manager = RunManager(workspace, max_parallel=max_parallel)

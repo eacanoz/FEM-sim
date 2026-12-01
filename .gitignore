@@ -21,3 +21,8 @@ build/
 # Interfaz web
 frontend/node_modules/
 frontend/dist/
+
+# Aplicacion de escritorio empaquetada
+packaging/build/
+packaging/dist/
+packaging/*.log

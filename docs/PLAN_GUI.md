@@ -21,7 +21,7 @@ Frontend web ──HTTP/SSE──► femsim/server (FastAPI) ──► Source/Ca
 | 1 | API: `femsim/server/` (`schema.py`, `runs.py`, `worker.py`, `app.py`), `python -m femsim.server`, `Test/test_server.py` | hecha (2026-11-30) |
 | 2 | Frontend mínimo (React + TypeScript + Vite, `frontend/`): formulario desde el esquema, ejecutar, log en vivo, resultados y barridos | hecha (2026-11-30) |
 | 3 | Visor de campos 2D/3D (VTU → three.js), selector de campo, rango y mapa de color, pasos de tiempo | hecha (2026-11-30) |
-| 4 | Escritorio: `pywebview` primero (servidor + ventana, empaquetado con PyInstaller); Tauri si hace falta pulir | pendiente |
+| 4 | Escritorio: `pywebview` (servidor + ventana, empaquetado con PyInstaller); Tauri si hace falta pulir | hecha (2026-11-30) |
 | 5 | Constructor de modelos: geometría y malla (gmsh), físicas y condiciones de contorno | pendiente |
 
 ## Frontend (fase 2)
@@ -42,6 +42,32 @@ npm test                                     # lógica pura: caseModel (formular
 - `components/Results.tsx` y `Chart.tsx`: escalares, tabla y gráfica (ejes y escalas a elegir; log por defecto si la columna abarca más de una década), imágenes y archivos.
 - Borrador del formulario en `localStorage` (opcional: sin almacenamiento arranca vacío).
 - Pendiente de esta fase: probar a mano la importación de un TOML desde el selector de archivos (el endpoint `/parse-toml` está probado).
+
+## Aplicación de escritorio (fase 4)
+
+La misma interfaz en una ventana nativa, con el servidor dentro del proceso (`femsim/desktop.py`).
+
+```powershell
+pip install -e ".[desktop]"
+python -m femsim.desktop                  # la ventana (WebView2 en Windows; ya viene con Windows 11)
+python -m femsim.desktop --selftest       # arranca, comprueba y resuelve un caso pequeño en su propio proceso; sale con 0 si todo va bien
+python -m femsim.desktop --browser        # sin ventana propia: abre el navegador predeterminado
+```
+
+- **Servidor en un hilo** (`LocalServer`, uvicorn) en 127.0.0.1 y un puerto libre. Al cerrar la ventana se para, y con él las ejecuciones en curso (antes pregunta si hay alguna). Las ejecuciones están en la carpeta de trabajo (`FEMSIM_WORKSPACE` o `~/.femsim/runs`), así que siguen ahí al volver a abrir.
+- **Descargas** ("Descargar TOML", "Guardar PNG"): pywebview las deja con `ALLOW_DOWNLOADS`, con el diálogo "Guardar como". Los enlaces `target=_blank` (imágenes y archivos de una ejecución) se abren en el navegador del sistema, que llega al servidor local mientras la aplicación está abierta.
+- **Empaquetado** (`packaging/femsim.spec`, PyInstaller, carpeta con ejecutable):
+
+```powershell
+cd frontend; npm run build; cd ..
+.venv/Scripts/python.exe -m PyInstaller packaging/femsim.spec --noconfirm --distpath packaging/dist --workpath packaging/build
+packaging/dist/femsim/femsim.exe                         # la aplicación (sin consola)
+packaging/dist/femsim/femsim-console.exe --selftest      # lo mismo con consola, para diagnosticar
+```
+
+  `packaging/launch.py` prepara el ejecutable: sin consola, la salida va a `~/.femsim/femsim.log`; las DLL de MKL (PARDISO) viajan en `Library/bin` y se le indica a pypardiso dónde con `PYPARDISO_MKL_RT`; `freeze_support()` hace que los procesos de las ejecuciones (`spawn`) arranquen el mismo ejecutable. Dentro del paquete van `frontend/dist`, `Source/data/materials` y `examples/casos`; se excluyen pyvista/vtk, gmsh y los cuadernos.
+- **Medido (Windows 11, Python 3.13):** compilar tarda ~2 min; la carpeta pesa ~820 MB (JAX, SciPy, MKL). El `--selftest` del ejecutable da la misma caída de presión que desde el código fuente (1.01754e6 Pa, PARDISO). `femsim.exe` abre su ventana ("FEM-sim") y sale solo al cerrarla.
+- **Pendiente / límites:** sin instalador (copiar la carpeta; un instalador con Inno Setup o MSIX sería el paso siguiente), sin firma de código (SmartScreen avisará), sin icono propio, solo Windows probado (en macOS/Linux `pywebview` usa WebKit/GTK: no probado); gmsh queda fuera hasta que el constructor de modelos (fase 5) lo necesite; el tamaño se podría bajar quitando lo que la aplicación no usa de JAX/SciPy.
 
 ## Visor de campos (fase 3)
 
