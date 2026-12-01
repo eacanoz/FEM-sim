@@ -17,3 +17,7 @@ Ejemplo_vortice_cilindro.ipynb
 # Instalacion editable
 *.egg-info/
 build/
+
+# Interfaz web
+frontend/node_modules/
+frontend/dist/

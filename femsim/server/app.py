@@ -8,6 +8,7 @@ Endpoints (JSON unless said; every one under /api):
     GET    /case-types                  the types of case with their sections and keys (femsim/server/schema.py)
     GET    /materials                   names of the material library
     GET    /examples                    the case files of examples/casos as dictionaries
+    POST   /parse-toml                  {toml} -> the case as a dictionary (to load a TOML file into the form), or 422
     POST   /validate                    {case | toml, overrides} -> the runs it would do (a sweep expands), or 422 naming the key
     POST   /runs                        {case | toml, overrides} -> 201 with the run; it solves in its own process
     GET    /runs                        every run, newest first
@@ -15,6 +16,8 @@ Endpoints (JSON unless said; every one under /api):
     GET    /runs/{id}/events            server-sent events: log lines, status changes, result/error (Last-Event-ID resumes)
     POST   /runs/{id}/cancel            stops it
     DELETE /runs/{id}                   deletes the run and its files (it must have ended)
+    GET    /runs/{id}/fields            the .vtu / .pvd results of the run as series of steps [{id, title, steps: [{file, time}]}]
+    GET    /runs/{id}/mesh?file=&geometry=   one .vtu for the viewer: surface triangles, outline and nodal fields (femsim/server/meshview.py)
     GET    /runs/{id}/files             files written by the run
     GET    /runs/{id}/files/{path}      one file
 
@@ -37,7 +40,7 @@ from pydantic import BaseModel
 
 from Source import Cases
 
-from . import schema
+from . import meshview, schema
 from .runs import FINAL, RunManager
 
 
@@ -46,6 +49,11 @@ class CaseRequest(BaseModel):
     case: Optional[dict[str, Any]] = None          # the case as a dictionary (what a TOML file holds)...
     toml: Optional[str] = None                     # ...or the text of the TOML file
     overrides: list[str] = []                      # 'section.key=value', as --set
+
+
+class TomlRequest(BaseModel):
+
+    toml: str
 
 
 def _checked(request):
@@ -117,6 +125,13 @@ def create_app(workspace=None, frontend=None, max_parallel=1, origins=()):
     def examples():
         return schema.examples()
 
+    @app.post('/api/parse-toml')
+    def parse_toml(request: TomlRequest):
+        try:
+            return tomllib.loads(request.toml)
+        except tomllib.TOMLDecodeError as error:
+            raise HTTPException(422, f"TOML invalido ({error}).") from None
+
     @app.post('/api/validate')
     def validate(request: CaseRequest):
         data, runs = _checked(request)
@@ -175,6 +190,21 @@ def create_app(workspace=None, frontend=None, max_parallel=1, origins=()):
     @app.get('/api/runs/{run_id}/files')
     def run_files(run_id: str):
         return find(run_id).files()
+
+    @app.get('/api/runs/{run_id}/fields')
+    def run_fields(run_id: str):
+        run = find(run_id)
+        return meshview.field_series(run.directory, [f['path'] for f in run.files()])
+
+    @app.get('/api/runs/{run_id}/mesh')
+    def run_mesh(run_id: str, file: str, geometry: bool = True):
+        full = find(run_id).file_path(file)
+        if full is None or not file.lower().endswith('.vtu'):
+            raise HTTPException(404, f"No existe el archivo .vtu {file!r} en la ejecucion.")
+        try:
+            return meshview.mesh_json(full, geometry=geometry)
+        except meshview.VtuError as error:
+            raise HTTPException(422, f"{file}: {error}") from None
 
     @app.get('/api/runs/{run_id}/files/{path:path}')
     def run_file(run_id: str, path: str):

@@ -396,7 +396,8 @@ class InjectionCaseCase:
 
     """Filling of a rectangular plate with the Hele-Shaw model (Applications.InjectionCase.plate): a gate at the middle of the edge
     x = 0, constant flow rate (volume / fill_time), with the temperature across the gap if process.thermal. output.plot writes the
-    isochrones as <name>_isochrones.png.
+    isochrones as <name>_isochrones.png; output.vtk writes <name>.vtu with the nodal fill_time (NaN where it never filled), pressure,
+    fill_factor and, if thermal, frozen_fraction.
 
     Results: fill_time [s], gate_pressure_peak and gate_pressure_end [Pa], clamp_force_peak [N], short_shot, filled_fraction,
     frozen_fraction_mean (thermal), steps."""
@@ -405,7 +406,7 @@ class InjectionCaseCase:
         'material': {'file': REQUIRED, 'rho': None, 'Cp': None, 'k': None},
         'geometry': {'length': 0.10, 'width': 0.06, 'thickness': 2.0e-3, 'gate_width': 0.01, 'element_size': 2.5e-3},
         'process': {'fill_time': REQUIRED, 'T_melt': 230.0, 'T_mold': 50.0, 'thermal': True, 'htc': 5000.0, 'batch': 0.1},
-        'output': {'directory': '.', 'plot': False, 'report': False},
+        'output': {'directory': '.', 'plot': False, 'vtk': False, 'report': False},
     }
 
     def run(self, params, directory, stem):
@@ -426,6 +427,14 @@ class InjectionCaseCase:
             ax.figure.savefig(path, dpi=120, bbox_inches='tight')
             plt.close(ax.figure)
             results['plot'] = path
+
+        if params['output']['vtk']:
+            from Source.Post_processing.VTK import write_vtu
+            filling = case.filling
+            fields = {'fill_time': filling.fill_time, 'pressure': filling.p, 'fill_factor': filling.fill_factor}    # fill_time: NaN where it never filled
+            if case.thermal:
+                fields['frozen_fraction'] = filling.frozen_fraction()
+            results['vtk'] = write_vtu(os.path.join(directory, f"{stem}.vtu"), case.mesh, fields)
 
         if params['output']['report']:
             import matplotlib

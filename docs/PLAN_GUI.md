@@ -19,10 +19,37 @@ Frontend web ──HTTP/SSE──► femsim/server (FastAPI) ──► Source/Ca
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1 | API: `femsim/server/` (`schema.py`, `runs.py`, `worker.py`, `app.py`), `python -m femsim.server`, `Test/test_server.py` | hecha (2026-11-30) |
-| 2 | Frontend mínimo (React + TypeScript + Vite): formulario desde el esquema, ejecutar, log en vivo, resultados y barridos | pendiente |
-| 3 | Visor de campos 2D/3D (VTU → vtk.js o three.js), selector de campo y de paso | pendiente |
+| 2 | Frontend mínimo (React + TypeScript + Vite, `frontend/`): formulario desde el esquema, ejecutar, log en vivo, resultados y barridos | hecha (2026-11-30) |
+| 3 | Visor de campos 2D/3D (VTU → three.js), selector de campo, rango y mapa de color, pasos de tiempo | hecha (2026-11-30) |
 | 4 | Escritorio: `pywebview` primero (servidor + ventana, empaquetado con PyInstaller); Tauri si hace falta pulir | pendiente |
 | 5 | Constructor de modelos: geometría y malla (gmsh), físicas y condiciones de contorno | pendiente |
+
+## Frontend (fase 2)
+
+`frontend/` (React 19 + TypeScript + Vite; sin más dependencias: la gráfica es SVG propio).
+
+```powershell
+cd frontend; npm install; npm run build      # una vez; genera frontend/dist
+python -m femsim.server                      # sirve la API y la interfaz en http://127.0.0.1:8765
+npm run dev                                  # desarrollo con recarga (puerto 5173; /api va al servidor del 8765)
+npm test                                     # lógica pura: caseModel (formulario <-> caso <-> TOML) y resultsModel (tablas, ejes)
+```
+
+- `src/caseModel.ts`: el formulario (texto de los campos) ↔ el diccionario del caso ↔ TOML. Solo se envía lo que cambia respecto a los valores por defecto y lo obligatorio, como en un TOML escrito a mano.
+- `src/resultsModel.ts`: de los registros de resultados a escalares, columnas (listas del mismo largo) y la tabla de un barrido. Los archivos se muestran por la lista de `/files`, no por las rutas absolutas del resultado.
+- `components/CaseEditor.tsx`: tipo, ejemplo, importar/exportar TOML, campos desde el esquema, barrido, validación del servidor en vivo (la de `--dry-run`).
+- `components/RunPanel.tsx`: estado, log en vivo (SSE) con barra de progreso, cancelar, borrar, "Editar copia".
+- `components/Results.tsx` y `Chart.tsx`: escalares, tabla y gráfica (ejes y escalas a elegir; log por defecto si la columna abarca más de una década), imágenes y archivos.
+- Borrador del formulario en `localStorage` (opcional: sin almacenamiento arranca vacío).
+- Pendiente de esta fase: probar a mano la importación de un TOML desde el selector de archivos (el endpoint `/parse-toml` está probado).
+
+## Visor de campos (fase 3)
+
+- **Servidor** (`femsim/server/meshview.py`): lee `.vtu` (ASCII o base64 sin comprimir, los tipos de `VTK.py`) y da lo que se dibuja: la superficie triangulada (las celdas 2D tal cual; las 3D, solo las caras del contorno, las que pertenecen a una sola celda), el contorno de los elementos y los campos nodales como arreglos base64 de float32/uint32 (un vector llega como módulo y componentes). Las celdas cuadráticas se dibujan subdivididas por sus nodos intermedios (tri6 → 4 triángulos, cara de hex27 → 8), de modo que una solución cuadrática se ve en todos sus nodos. `geometry_id` identifica la malla: los pasos de una serie sobre la misma malla no la reenvían.
+- **Endpoints:** `GET /api/runs/{id}/fields` (las series: un `.pvd` con sus pasos en orden de tiempo, o un `.vtu` suelto) y `GET /api/runs/{id}/mesh?file=&geometry=`.
+- **Cliente:** `viewer/ViewerScene.ts` (three.js aparte de React: cámara ortográfica sin giro en 2D, perspectiva con órbita en 3D, dibujo bajo demanda, valor interpolado bajo el cursor), `components/FieldViewer.tsx` (campo, mapa de color, rango a mano, malla, encuadrar, PNG, animación de pasos) y `colormap.ts`/`meshData.ts` (lógica pura, con tests). El visor es un trozo aparte (`React.lazy`): three.js solo se baja al abrir una ejecución terminada.
+- **Qué casos dan campos:** los que escriben VTU con `output.vtk = true`: `slit_die`, `capillary_rheometer` e `injection` (nuevo: `fill_time`, `pressure`, `fill_factor`, `frozen_fraction`). Sin `vtk` el visor lo dice.
+- **Límites conocidos:** solo VTU sin comprimir (ParaView comprime por defecto: guardar con Compressor = None); el JSON/base64 es cómodo, pero una malla 3D de millones de caras pediría un formato binario aparte; no hay deformada (warp), cortes, isosuperficies ni vectores como flechas; un solo `Piece` por archivo.
 
 ## API (fase 1)
 

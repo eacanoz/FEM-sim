@@ -93,6 +93,11 @@ def test_validation_names_the_key():
         assert 'material_que_no_existe' in message({'case': {**SLIT, 'material': {'file': 'material_que_no_existe'}}})
         assert 'uno de los dos' in message({})
         assert 'uno de los dos' in message({'case': SLIT, 'toml': text})
+
+        parsed = client.post('/api/parse-toml', json={'toml': text})
+        assert parsed.status_code == 200 and parsed.json() == {'type': 'slit_die', 'material': {'file': 'POLYFORT_FPP30GFC_K1079'},
+                                                               'process': {'flow_rate': 1e-4}}
+        assert client.post('/api/parse-toml', json={'toml': 'type = '}).status_code == 422
         assert client.get('/api/runs').json() == []                       # validating starts nothing
 
 
