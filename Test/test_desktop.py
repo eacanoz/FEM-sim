@@ -78,7 +78,7 @@ def test_main_check_exits_with_the_state():
         assert code == 0
 
 
-def test_selftest_solves_a_case():
+def test_selftest_solves_a_case_and_a_model():
     with tempfile.TemporaryDirectory() as tmp:
         code = desktop.main(['--selftest', '--workspace', os.path.join(tmp, 'ws'), '--frontend', fake_frontend(os.path.join(tmp, 'web'))])
         assert code == 0
@@ -143,7 +143,7 @@ def test_the_interface_in_a_native_window():
 if __name__ == "__main__":
     multiprocessing.freeze_support()
     tests = [test_free_port_and_local_only, test_check_reports_the_interface, test_main_check_exits_with_the_state,
-             test_selftest_solves_a_case, test_stopping_cancels_the_runs_in_progress, test_the_interface_in_a_native_window]
+             test_selftest_solves_a_case_and_a_model, test_stopping_cancels_the_runs_in_progress, test_the_interface_in_a_native_window]
     failed = 0
     for t in tests:
         try:

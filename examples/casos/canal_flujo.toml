@@ -1,0 +1,41 @@
+# Flujo newtoniano en un canal (Stokes): entrada con velocidad impuesta, salida a presion 0, paredes sin deslizamiento.
+#   python -m femsim examples/casos/canal_flujo.toml
+# Con L = 4 m y H = 0.5 m el perfil sale desarrollado: u_max = 1.5 veces la media y dp/dx = -12 mu U / H^2.
+
+type = "model"
+name = "canal_flujo"
+
+[geometry]
+shape = "rectangle"
+width = 4.0
+height = 0.5
+mesh_size = 0.06
+
+[material]
+mu = 2.0
+
+[physics]
+kind = "flow"
+
+[[bc]]
+boundary = "left"
+type = "velocity"
+ux = 1.0
+uy = 0.0
+
+[[bc]]
+boundary = "right"
+type = "outlet"
+p = 0.0
+
+[[bc]]
+boundary = "bottom"
+type = "no_slip"
+
+[[bc]]
+boundary = "top"
+type = "no_slip"
+
+[output]
+directory = "resultados_casos"
+vtk = true

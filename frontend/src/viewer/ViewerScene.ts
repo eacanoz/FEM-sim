@@ -3,12 +3,27 @@
 
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js'
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js'
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js'
 import type { Geometry } from '../meshData'
 
 export interface Probe {
   index: number // vértice más cercano al punto
   value: number // valor del campo interpolado en el punto
   point: [number, number, number]
+}
+
+export interface BoundaryGroup {
+  name: string
+  edges: Uint32Array // pares de índices de puntos (segmentos)
+  color: string
+}
+
+interface DrawnBoundary {
+  name: string
+  object: LineSegments2
+  segments: Float32Array // x1, y1, x2, y2 de cada segmento, para encontrar el más cercano al cursor
 }
 
 export class ViewerScene {
@@ -26,6 +41,8 @@ export class ViewerScene {
   private width = 1
   private height = 1
   private values: Float32Array | null = null
+  private boundaries: DrawnBoundary[] = []
+  private lift = 0 // lo que se adelantan los bordes respecto a la malla, para que no se mezclen en profundidad
 
   constructor(private canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true })
@@ -53,6 +70,7 @@ export class ViewerScene {
     this.renderer.setSize(this.width, this.height, false)
     this.perspective.aspect = this.width / this.height
     this.perspective.updateProjectionMatrix()
+    for (const b of this.boundaries) (b.object.material as LineMaterial).resolution.set(this.width, this.height)
     if (this.geometry?.dim === 2) this.fit()
     else this.requestRender()
   }
@@ -60,6 +78,7 @@ export class ViewerScene {
   /** Cambia la malla (puntos, triángulos y contorno). Los colores se dan después con setColors. */
   setGeometry(g: Geometry) {
     this.clear()
+    this.clearBoundaries()
     this.geometry = g
     const geometry = new THREE.BufferGeometry()
     geometry.setAttribute('position', new THREE.BufferAttribute(g.points, 3))
@@ -141,9 +160,13 @@ export class ViewerScene {
       this.orthographic.right = half * aspect
       this.orthographic.top = half
       this.orthographic.bottom = -half
+      const s = Math.max(size.x, size.y, 1e-12)
+      this.lift = s * 1e-3
       this.orthographic.zoom = 1
       this.orthographic.up.set(0, 1, 0)
-      this.orthographic.position.set(center.x, center.y, center.z + Math.max(size.x, size.y, 1) * 2)
+      this.orthographic.near = s * 0.1 // el rango de profundidad es corto: los bordes (adelantados 1e-3 s) se ven delante de la malla
+      this.orthographic.far = s * 4
+      this.orthographic.position.set(center.x, center.y, center.z + s * 2)
       this.orthographic.updateProjectionMatrix()
       this.controls.target.copy(center)
     } else {
@@ -158,6 +181,75 @@ export class ViewerScene {
     }
     this.controls.update()
     this.requestRender()
+  }
+
+  /** Dibuja los bordes con nombre como líneas gruesas de color sobre la malla (2D). Sustituye a los anteriores. */
+  setBoundaries(groups: BoundaryGroup[]) {
+    this.clearBoundaries()
+    const g = this.geometry
+    if (!g) return
+    for (const group of groups) {
+      const segments = new Float32Array((group.edges.length / 2) * 4)
+      const positions = new Float32Array(group.edges.length * 3)
+      group.edges.forEach((index, i) => {
+        positions.set(g.points.subarray(3 * index, 3 * index + 3), 3 * i)
+        segments[2 * i] = g.points[3 * index] // el extremo i % 2 del segmento i >> 1 ocupa [2 i, 2 i + 1]
+        segments[2 * i + 1] = g.points[3 * index + 1]
+      })
+      const geometry = new LineSegmentsGeometry()
+      geometry.setPositions(positions)
+      const material = new LineMaterial({ color: new THREE.Color(group.color), linewidth: 3, transparent: true })
+      material.resolution.set(this.width, this.height)
+      const object = new LineSegments2(geometry, material)
+      object.position.z = this.lift
+      this.scene.add(object)
+      this.boundaries.push({ name: group.name, object, segments })
+    }
+    this.requestRender()
+  }
+
+  /** Resalta un borde (más grueso) y atenúa los demás; null los deja todos iguales. */
+  highlightBoundary(name: string | null) {
+    for (const b of this.boundaries) {
+      const material = b.object.material as LineMaterial
+      material.linewidth = name === null ? 3 : b.name === name ? 7 : 2
+      material.opacity = name === null || b.name === name ? 1 : 0.4
+    }
+    this.requestRender()
+  }
+
+  private clearBoundaries() {
+    for (const b of this.boundaries) {
+      this.scene.remove(b.object)
+      b.object.geometry.dispose()
+      ;(b.object.material as THREE.Material).dispose()
+    }
+    this.boundaries = []
+  }
+
+  /** El borde más cercano al cursor (coordenadas de cliente) a menos de `tolerance` píxeles; null si no hay ninguno. Solo 2D. */
+  pickBoundary(clientX: number, clientY: number, tolerance = 10): string | null {
+    if (this.geometry?.dim !== 2 || !this.boundaries.length) return null
+    const box = this.canvas.getBoundingClientRect()
+    this.camera.updateMatrixWorld()
+    const world = new THREE.Vector3(((clientX - box.left) / box.width) * 2 - 1, -((clientY - box.top) / box.height) * 2 + 1, 0).unproject(this.camera)
+    const perPixel = (this.orthographic.top - this.orthographic.bottom) / this.orthographic.zoom / this.height
+    let best: string | null = null
+    let bestDistance = tolerance * perPixel
+    for (const b of this.boundaries) {
+      for (let i = 0; i < b.segments.length; i += 4) {
+        const [ax, ay, bx, by] = [b.segments[i], b.segments[i + 1], b.segments[i + 2], b.segments[i + 3]]
+        const dx = bx - ax
+        const dy = by - ay
+        const t = Math.max(0, Math.min(1, ((world.x - ax) * dx + (world.y - ay) * dy) / (dx * dx + dy * dy || 1)))
+        const d = Math.hypot(world.x - (ax + t * dx), world.y - (ay + t * dy))
+        if (d < bestDistance) {
+          bestDistance = d
+          best = b.name
+        }
+      }
+    }
+    return best
   }
 
   /** Valor del campo bajo el cursor (coordenadas de cliente), interpolado en el triángulo; null si no hay malla ahí. */
@@ -192,6 +284,7 @@ export class ViewerScene {
     if (this.pending) cancelAnimationFrame(this.pending)
     this.controls.dispose()
     this.clear()
+    this.clearBoundaries()
     this.renderer.dispose()
   }
 }

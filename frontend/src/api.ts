@@ -1,6 +1,7 @@
 // Cliente del servidor local de FEM-sim (femsim/server/app.py).
 
-import type { MeshJson } from './meshData'
+import type { BuilderInfo } from './builder/model'
+import type { MeshJson, PreviewMesh } from './meshData'
 import type { CaseData, CaseType, Example, FieldSeries, RunDetail, RunFile, RunSummary, ServerEvent, Status, Validation } from './types'
 import { FINAL } from './types'
 
@@ -51,6 +52,11 @@ export const api = {
   cancel: (id: string) => request<RunDetail>(`/runs/${id}/cancel`, { method: 'POST' }),
   remove: (id: string) => request<void>(`/runs/${id}`, { method: 'DELETE' }),
   files: (id: string) => request<RunFile[]>(`/runs/${id}/files`),
+  builderInfo: () => request<BuilderInfo>('/model-builder'),
+  previewMesh: (geometry: Record<string, unknown>) => request<PreviewMesh>('/preview-mesh', json({ geometry })),
+  uploads: () => request<{ name: string; size: number }[]>('/uploads'),
+  upload: (name: string, content: Blob) =>
+    request<{ name: string; size: number }>(`/uploads/${encodeURIComponent(name)}`, { method: 'PUT', body: content }),
   fieldSeries: (id: string) => request<FieldSeries[]>(`/runs/${id}/fields`),
   mesh: (id: string, file: string, geometry: boolean) =>
     request<MeshJson>(`/runs/${id}/mesh?file=${encodeURIComponent(file)}&geometry=${geometry}`),

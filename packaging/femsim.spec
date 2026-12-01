@@ -35,8 +35,9 @@ datas = [
 # The cases import the applications when they run, so the analysis does not see them: all of Source and of the server go in.
 hidden = collect_submodules('Source') + collect_submodules('femsim') + collect_submodules('uvicorn') + collect_submodules('webview')
 
-# Not needed by the application: the viewers of pyvista and ParaView (the interface has its own), gmsh (meshes are generated inside), notebooks.
-excludes = ['pyvista', 'vtk', 'vtkmodules', 'gmsh', 'tkinter', 'IPython', 'notebook', 'jupyter', 'pytest', 'sympy', 'numdifftools']
+# Not needed by the application: the viewers of pyvista and ParaView (the interface has its own) and notebooks. gmsh does go in: the model
+# builder meshes its shapes with it.
+excludes = ['pyvista', 'vtk', 'vtkmodules', 'tkinter', 'IPython', 'notebook', 'jupyter', 'pytest', 'sympy', 'numdifftools']
 
 a = Analysis(
     [os.path.join(SPECPATH, 'launch.py')],

@@ -140,11 +140,12 @@ def resolve(data):
         raise ValueError(f"{where}: tipo de caso {data['type']!r} desconocido (tipos: {sorted(CASE_TYPES)}).")
 
     cls = CASE_TYPES[data['type']]
+    lists = getattr(cls, 'lists', {})
     top = {'type', 'name', 'sweep', '_file'}
-    unknown = sorted(set(data) - top - set(cls.defaults))
+    unknown = sorted(set(data) - top - set(cls.defaults) - set(lists))
     if unknown:
         raise ValueError(f"{where}: secciones desconocidas {unknown} para el tipo {cls.type_name!r} "
-                         f"(validas: {sorted(set(cls.defaults) | top - {'_file'})}).")
+                         f"(validas: {sorted(set(cls.defaults) | set(lists) | top - {'_file'})}).")
 
     params = {}
     for section, defaults in cls.defaults.items():
@@ -163,6 +164,34 @@ def resolve(data):
                 raise ValueError(f"{where}: falta {section}.{key}.")
             else:
                 params[section][key] = default
+
+    # Lists of tables ([[bc]]): every item is checked like a section, with its position in the messages
+    for name, defaults in lists.items():
+        items = data.get(name, [])
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            raise ValueError(f"{where}: [[{name}]] debe ser una lista de tablas.")
+
+        params[name] = []
+        for i, item in enumerate(items):
+            extra = sorted(set(item) - set(defaults))
+            if extra:
+                raise ValueError(f"{where}: claves desconocidas {name}[{i}].{extra[0]} (validas: {sorted(defaults)}).")
+            row = {}
+            for key, default in defaults.items():
+                if key in item:
+                    row[key] = _check_type(f"{where}: {name}[{i}].{key}", item[key], default)
+                elif default is REQUIRED:
+                    raise ValueError(f"{where}: falta {name}[{i}].{key}.")
+                else:
+                    row[key] = default
+            params[name].append(row)
+
+    check = getattr(cls, 'check', None)                 # semantic checks of a type of case (they raise ValueError)
+    if check is not None:
+        try:
+            check(params)
+        except ValueError as error:
+            raise ValueError(f"{where}: {error}") from None
 
     return cls, params, {'name': data.get('name', cls.type_name), 'sweep': data.get('sweep', {}), 'file': where}
 
@@ -446,3 +475,38 @@ class InjectionCaseCase:
             results['report'] = report.save(os.path.join(directory, f"{stem}_report.html"))
 
         return results
+
+
+@case_type('model')
+class ModelCase:
+
+    """Model described as data (Source/ModelBuilder.py): a 2D geometry with named boundaries (a parametric shape meshed with gmsh, or a .msh
+    file), a material, one physics (heat, flow), a condition on each boundary ([[bc]]) and a study. It is what the model builder of the
+    interface edits. Boundaries without a condition are the natural ones (insulated, free traction).
+
+    Results: nodes, elements, and min / max / mean of every field (T_max, u_max, p_min, ...); output.vtk writes the fields for the viewer."""
+
+    from Source import ModelBuilder as _builder
+
+    builder = 'model'                                       # the interface edits this type in its model builder, not in the generic form
+    _material, _physics = _builder.physics_defaults()
+
+    defaults = {
+        'material': _material,
+        'geometry': _builder.geometry_defaults(),
+        'physics': _physics,
+        'study': dict(_builder.STUDY_DEFAULTS),
+        'output': {'directory': '.', 'vtk': True},
+    }
+    lists = {'bc': {'boundary': REQUIRED, 'type': REQUIRED, **{key: None for key in _builder.BC_KEYS}}}
+
+    @staticmethod
+    def check(params):
+
+        from Source import ModelBuilder
+        ModelBuilder.check(params)
+
+    def run(self, params, directory, stem):
+
+        from Source import ModelBuilder
+        return ModelBuilder.run(params, directory, stem)

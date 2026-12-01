@@ -22,6 +22,15 @@ export interface MeshJson {
   edges: string | null
 }
 
+/** La malla que da POST /api/preview-mesh: como MeshJson, sin campos, y con los bordes con nombre como grupos de segmentos. */
+export interface PreviewMesh extends MeshJson {
+  n_elements: number
+  element_type: string
+  size_min: number
+  size_max: number
+  boundaries: { name: string; count: number; edges: string }[]
+}
+
 export interface Field {
   name: string
   min: number | null

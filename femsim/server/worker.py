@@ -8,6 +8,7 @@ Events are dictionaries: {'type': 'log', 'text'}, {'type': 'result', 'records'} 
 
 import json
 import logging
+import os
 import sys
 import traceback
 
@@ -44,9 +45,13 @@ class _QueueHandler(logging.Handler):
         self.queue.put({'type': 'log', 'text': f"[{record.levelname}] {record.getMessage()}", 'level': record.levelname})
 
 
-def run(case, overrides, directory, queue):
+def run(case, overrides, directory, queue, uploads=None):
 
-    """Solves `case` (dictionary) writing its files in `directory`; puts the events on `queue`."""
+    """Solves `case` (dictionary) writing its files in `directory`; puts the events on `queue`. `uploads`: folder of the files the user
+    uploaded (the .msh of a model), found by name through FEMSIM_UPLOADS."""
+
+    if uploads:
+        os.environ['FEMSIM_UPLOADS'] = uploads
 
     sys.stdout = _QueueStream(queue)
     sys.stderr = _QueueStream(queue, prefix='[stderr] ')

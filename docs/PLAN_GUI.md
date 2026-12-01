@@ -22,7 +22,7 @@ Frontend web ──HTTP/SSE──► femsim/server (FastAPI) ──► Source/Ca
 | 2 | Frontend mínimo (React + TypeScript + Vite, `frontend/`): formulario desde el esquema, ejecutar, log en vivo, resultados y barridos | hecha (2026-11-30) |
 | 3 | Visor de campos 2D/3D (VTU → three.js), selector de campo, rango y mapa de color, pasos de tiempo | hecha (2026-11-30) |
 | 4 | Escritorio: `pywebview` (servidor + ventana, empaquetado con PyInstaller); Tauri si hace falta pulir | hecha (2026-11-30) |
-| 5 | Constructor de modelos: geometría y malla (gmsh), físicas y condiciones de contorno | pendiente |
+| 5 | Constructor de modelos: geometría y malla (gmsh), físicas y condiciones de contorno | hecha en 2D con calor y flujo (2026-11-30); 3D y más físicas, pendientes |
 
 ## Frontend (fase 2)
 
@@ -42,6 +42,17 @@ npm test                                     # lógica pura: caseModel (formular
 - `components/Results.tsx` y `Chart.tsx`: escalares, tabla y gráfica (ejes y escalas a elegir; log por defecto si la columna abarca más de una década), imágenes y archivos.
 - Borrador del formulario en `localStorage` (opcional: sin almacenamiento arranca vacío).
 - Pendiente de esta fase: probar a mano la importación de un TOML desde el selector de archivos (el endpoint `/parse-toml` está probado).
+
+## Constructor de modelos (fase 5)
+
+Un modelo descrito como datos: geometría con bordes con nombre, material, una física, una condición por borde y un estudio. Es el tipo de caso `model` de `Cases.py`, así que también se ejecuta desde la línea de órdenes (`python -m femsim examples/casos/placa_con_orificio.toml`) y sus resultados salen en el visor como los demás.
+
+- **Núcleo** (`Source/ModelBuilder.py`, sin nada de interfaz). `SHAPES`: formas paramétricas 2D mallables con gmsh (`rectangle`, `rectangle_with_hole`, `annulus`, `disk`), cada una con sus bordes con nombre (`left/right/bottom/top`, `hole`, `inner/outer`, `wall`), triángulos o cuadriláteros; o `shape = "file"`: un `.msh` con grupos físicos (sus grupos de líneas son los bordes). `PHYSICS`: `heat` (conducción: temperatura, flujo saliente, convección, radiación; fuente y temperatura inicial; estacionario o transitorio) y `flow` (Stokes o Navier–Stokes newtoniano: pared, velocidad, salida con presión, simetría; estacionario). Un borde sin condición es el natural de la física. **Añadir una forma o una física es añadir una entrada** a esos diccionarios: el tipo de caso, el servidor y el constructor las leen (`describe()`).
+- **Casos** (`Cases.py`): el tipo `model` y una extensión general: un tipo puede declarar `lists` (listas de tablas, `[[bc]]`, cada elemento comprobado como una sección y con su posición en los mensajes) y un `check(params)` semántico que se ejecuta al validar. Las comprobaciones nombran la condición: `bc[2] (left, convection): falta T_ext`, el borde que no existe y los que sí, `hole_radius` que no cabe, el problema estacionario de calor sin ninguna condición que fije la temperatura, etc. Los bordes de un `.msh` solo se conocen al leerlo: ahí lo dice la ejecución.
+- **Servidor:** `GET /api/model-builder` (describe formas y físicas), `POST /api/preview-mesh` (malla la geometría **en su propio proceso**, 0.5 s, con tiempo límite, y devuelve la malla con cada borde como grupo de segmentos; `femsim/server/preview.py`), `PUT /api/uploads/{name}` y `GET /api/uploads` (los `.msh` del usuario, en `<carpeta>/_uploads`; solo `.msh`, sin rutas, hasta 50 MB; las ejecuciones los encuentran por `FEMSIM_UPLOADS`).
+- **Interfaz** (`components/Builder.tsx`, `MeshPreview.tsx`, `builder/model.ts`): 1) forma y parámetros con la malla a la vista y sus bordes en color (el cursor sobre un borde lo resalta, un clic le pone una condición); 2) física y material; 3) condiciones por borde, con los campos del tipo elegido; 4) estudio; «Calcular» lanza la ejecución y se ve en el visor. Importar/exportar TOML, ejemplos, borrador guardado y «Editar copia» desde una ejecución de tipo `model`. El constructor se baja aparte (three.js).
+- **Verificado contra soluciones analíticas** (`Test/test_model_builder.py`): barra lineal (error 1e-8), anillo logarítmico, fuente con extremo aislado (el error baja como h²: 0.065 → 0.005), balance de flujo con convección, régimen transitorio que llega al estacionario, canal de Poiseuille (u_max = 1.501 veces la media, gradiente de presión dentro del 5 %, caudal conservado) y `.msh` leído con sus grupos. `Test/test_model_server.py`: descripción, malla previa con bordes, subidas (extensión, rutas, vacío, roto), un modelo validado, ejecutado y visto por la API.
+- **Límites y siguiente paso:** solo 2D (el 3D necesita elegir bordes sobre superficies: caras y no segmentos; `from_cad` ya importa STEP/IGES); un solo material por modelo (sin regiones) y propiedades constantes (sin ley de viscosidad de la biblioteca ni `k(T)`); una sola física (los acoplamientos `Model(psc=[ht, ff])` con Boussinesq o calentamiento viscoso son el paso siguiente natural, y la viscoelasticidad, el flujo multifase y el soplado quedan como casos propios); sin condiciones que dependan de la posición o del tiempo; los bordes de la forma se nombran por su posición, no se dibujan a mano (el croquis interactivo sería otra fase).
 
 ## Aplicación de escritorio (fase 4)
 

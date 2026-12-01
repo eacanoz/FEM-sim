@@ -21,6 +21,8 @@ export interface CaseType {
   title: string
   doc: string
   sections: Section[]
+  lists?: Section[] // listas de tablas ([[bc]]): las edita el constructor, no el formulario genérico
+  builder?: string | null // el tipo se edita en el constructor de modelos
 }
 
 export type Status = 'queued' | 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted'

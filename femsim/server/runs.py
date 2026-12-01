@@ -112,6 +112,8 @@ class RunManager:
 
         self.workspace = os.path.abspath(workspace or default_workspace())
         os.makedirs(self.workspace, exist_ok=True)
+        self.uploads = os.path.join(self.workspace, '_uploads')          # files of the user (.msh), not a run: it has no .run.json
+        os.makedirs(self.uploads, exist_ok=True)
         self.max_parallel = max_parallel
         self.context = multiprocessing.get_context('spawn')
         self.runs = {}
@@ -188,7 +190,7 @@ class RunManager:
             time.sleep(0.2)
 
         queue = self.context.Queue()
-        process = self.context.Process(target=worker.run, args=(run.info['case'], run.info['overrides'], run.directory, queue), daemon=True)
+        process = self.context.Process(target=worker.run, args=(run.info['case'], run.info['overrides'], run.directory, queue, self.uploads), daemon=True)
         run.process = process
         process.start()
 

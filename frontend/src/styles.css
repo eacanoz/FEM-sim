@@ -688,3 +688,91 @@ tr:last-child td {
 .viewer .chart-controls {
   margin-bottom: 8px;
 }
+
+/* ----- constructor de modelos ----- */
+
+.preview-stage {
+  height: 380px;
+}
+
+.preview-fit {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+}
+
+.legend {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  cursor: pointer;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.chip.on,
+.chip:hover {
+  border-color: var(--accent);
+}
+
+.swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.bc-row {
+  display: grid;
+  grid-template-columns: minmax(130px, 1fr) minmax(170px, 1.3fr) 3fr auto;
+  gap: 8px;
+  align-items: start;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-left-width: 5px;
+  border-radius: 6px;
+  margin-bottom: 8px;
+}
+
+.bc-row .params {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bc-row .params .field {
+  min-width: 110px;
+  flex: 1;
+}
+
+@media (max-width: 800px) {
+  .bc-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+.two-col {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) minmax(300px, 1.4fr);
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .two-col {
+    grid-template-columns: 1fr;
+  }
+}

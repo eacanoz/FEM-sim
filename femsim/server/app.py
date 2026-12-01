@@ -8,7 +8,10 @@ Endpoints (JSON unless said; every one under /api):
     GET    /case-types                  the types of case with their sections and keys (femsim/server/schema.py)
     GET    /materials                   names of the material library
     GET    /examples                    the case files of examples/casos as dictionaries
-    POST   /parse-toml                  {toml} -> the case as a dictionary (to load a TOML file into the form), or 422
+    GET    /model-builder               the shapes and physics of the model builder (Source/ModelBuilder.py describe()) and the geometry defaults
+    POST   /preview-mesh                {geometry} -> the mesh of the geometry (own process) with its boundaries as groups, or 422
+    GET    /uploads, PUT /uploads/{name}   the .msh files of the user (shape = 'file'), kept in <workspace>/_uploads
+    POST   /parse-toml                 {toml} -> the case as a dictionary (to load a TOML file into the form), or 422
     POST   /validate                    {case | toml, overrides} -> the runs it would do (a sweep expands), or 422 naming the key
     POST   /runs                        {case | toml, overrides} -> 201 with the run; it solves in its own process
     GET    /runs                        every run, newest first
@@ -40,7 +43,7 @@ from pydantic import BaseModel
 
 from Source import Cases
 
-from . import meshview, schema
+from . import meshview, preview, schema
 from .runs import FINAL, RunManager
 
 
@@ -54,6 +57,13 @@ class CaseRequest(BaseModel):
 class TomlRequest(BaseModel):
 
     toml: str
+
+
+class GeometryRequest(BaseModel):
+
+    geometry: dict[str, Any]                       # the [geometry] section of a model case (the keys that differ from the defaults)
+
+MAX_UPLOAD = 50 * 1048576                          # bytes of an uploaded mesh
 
 
 def _checked(request):
@@ -132,6 +142,38 @@ def create_app(workspace=None, frontend=None, max_parallel=1, origins=()):
     @app.get('/api/examples')
     def examples():
         return schema.examples()
+
+    @app.get('/api/model-builder')
+    def model_builder():
+        from Source import ModelBuilder
+        return {**ModelBuilder.describe(), 'geometry_defaults': ModelBuilder.geometry_defaults()}
+
+    @app.post('/api/preview-mesh')
+    def preview_mesh(request: GeometryRequest):
+        from Source import ModelBuilder
+        geometry = {**ModelBuilder.geometry_defaults(), **request.geometry}
+        try:
+            ModelBuilder.check_geometry(geometry)                          # quick checks before starting a process
+            return preview.preview(geometry, manager.uploads)
+        except (ValueError, preview.PreviewError) as error:
+            raise HTTPException(422, str(error)) from None
+
+    @app.get('/api/uploads')
+    def list_uploads():
+        return [{'name': name, 'size': os.path.getsize(os.path.join(manager.uploads, name))}
+                for name in sorted(os.listdir(manager.uploads)) if name.lower().endswith('.msh')]
+
+    @app.put('/api/uploads/{name}', status_code=201)
+    async def upload(name: str, request: Request):
+        safe = os.path.basename(name)
+        if safe != name or not safe.lower().endswith('.msh') or safe.startswith('.'):
+            raise HTTPException(422, "Solo se admiten archivos .msh (malla de gmsh con grupos físicos); el nombre no puede llevar ruta.")
+        body = await request.body()
+        if not body or len(body) > MAX_UPLOAD:
+            raise HTTPException(413 if body else 422, f"El archivo está vacío o pesa más de {MAX_UPLOAD // 1048576} MB.")
+        with open(os.path.join(manager.uploads, safe), 'wb') as file:
+            file.write(body)
+        return {'name': safe, 'size': len(body)}
 
     @app.post('/api/parse-toml')
     def parse_toml(request: TomlRequest):

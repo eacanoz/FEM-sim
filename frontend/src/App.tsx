@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react'
 import { api } from './api'
+import { initialBuilderState, stateFromModelCase } from './builder/model'
+import type { BuilderInfo, BuilderState } from './builder/model'
 import { emptyState, stateFromCase } from './caseModel'
 import type { FormState } from './caseModel'
 import { CaseEditor } from './components/CaseEditor'
@@ -8,9 +10,12 @@ import { FINAL } from './types'
 import type { CaseData, CaseType, Example, RunSummary } from './types'
 import { STATUS_LABEL, formatDate } from './util'
 
-type View = { kind: 'editor' } | { kind: 'run'; id: string }
+const Builder = lazy(() => import('./components/Builder')) // arrastra three.js (la malla a la vista): se baja al abrir el constructor
+
+type View = { kind: 'editor' } | { kind: 'builder' } | { kind: 'run'; id: string }
 
 const DRAFT = 'femsim.draft'
+const BUILDER_DRAFT = 'femsim.builder'
 
 function loadDraft(): FormState | null {
   try {
@@ -29,7 +34,34 @@ function saveDraft(state: FormState) {
   }
 }
 
+function loadBuilderDraft(): BuilderState | null {
+  try {
+    const text = localStorage.getItem(BUILDER_DRAFT)
+    return text ? (JSON.parse(text) as BuilderState) : null
+  } catch {
+    return null
+  }
+}
+
+function saveBuilderDraft(state: BuilderState) {
+  try {
+    localStorage.setItem(BUILDER_DRAFT, JSON.stringify(state))
+  } catch {
+    /* sin almacenamiento */
+  }
+}
+
+/** Un borrador guardado solo sirve si sigue teniendo la forma de lo que el servidor describe (la forma, la física y las condiciones existen). */
+function usableBuilderDraft(draft: BuilderState | null, info: BuilderInfo): BuilderState | null {
+  if (!draft || !Array.isArray(draft.bcs) || !draft.geometry || !draft.material || !draft.settings || !draft.study) return null
+  const knownShape = draft.shape === 'file' || info.shapes.some((s) => s.name === draft.shape)
+  const physics = info.physics.find((p) => p.name === draft.physics)
+  const knownBcs = physics !== undefined && draft.bcs.every((b) => physics.bc_types.some((t) => t.name === b.type) && b.params)
+  return knownShape && knownBcs ? draft : null
+}
+
 interface Boot {
+  builder: BuilderInfo | null
   caseTypes: CaseType[]
   materials: string[]
   examples: Example[]
@@ -42,14 +74,17 @@ export default function App() {
   const [runs, setRuns] = useState<RunSummary[]>([])
   const [view, setView] = useState<View>({ kind: 'editor' })
   const [form, setForm] = useState<FormState | null>(null)
+  const [builderState, setBuilderState] = useState<BuilderState | null>(null)
 
   useEffect(() => {
-    Promise.all([api.health(), api.caseTypes(), api.materials(), api.examples()])
-      .then(([health, caseTypes, materials, examples]) => {
-        setBoot({ caseTypes, materials, examples, version: health.version })
+    Promise.all([api.health(), api.caseTypes(), api.materials(), api.examples(), api.builderInfo().catch(() => null)])
+      .then(([health, caseTypes, materials, examples, builder]) => {
+        setBoot({ caseTypes, materials, examples, builder, version: health.version })
         const draft = loadDraft()
-        const known = draft && caseTypes.find((t) => t.name === draft.type)
-        setForm(known ? draft : emptyState(caseTypes[0]))
+        const editable = caseTypes.filter((t) => !t.builder) // los tipos con constructor propio no salen en el formulario genérico
+        const known = draft && editable.find((t) => t.name === draft.type)
+        setForm(known ? draft : emptyState(editable[0]))
+        if (builder) setBuilderState(usableBuilderDraft(loadBuilderDraft(), builder) ?? initialBuilderState(builder))
       })
       .catch((e: Error) => setBootError(e.message))
   }, [])
@@ -57,6 +92,10 @@ export default function App() {
   useEffect(() => {
     if (form) saveDraft(form)
   }, [form])
+
+  useEffect(() => {
+    if (builderState) saveBuilderDraft(builderState)
+  }, [builderState])
 
   const refreshRuns = useCallback(() => {
     api.runs().then(setRuns).catch(() => undefined)
@@ -70,6 +109,11 @@ export default function App() {
   }, [boot, refreshRuns])
 
   const editCopy = (data: CaseData) => {
+    if (data.type === 'model' && boot?.builder) {
+      setBuilderState(stateFromModelCase(boot.builder, data))
+      setView({ kind: 'builder' })
+      return
+    }
     const target = boot?.caseTypes.find((t) => t.name === data.type)
     if (!target) return
     setForm(stateFromCase(target, data))
@@ -108,6 +152,11 @@ export default function App() {
           <button className={`btn${view.kind === 'editor' ? ' primary' : ''}`} onClick={() => setView({ kind: 'editor' })}>
             Nuevo caso
           </button>
+          {boot.builder && (
+            <button className={`btn${view.kind === 'builder' ? ' primary' : ''}`} onClick={() => setView({ kind: 'builder' })}>
+              Constructor de modelos
+            </button>
+          )}
           <h2>Ejecuciones</h2>
           {runs.length === 0 && <p className="muted" style={{ margin: '4px' }}>Todavía no hay ejecuciones.</p>}
           {runs.map((r) => (
@@ -123,11 +172,24 @@ export default function App() {
           ))}
         </nav>
         <main className="main">
-          {view.kind === 'editor' ? (
+          {view.kind === 'builder' && boot.builder && builderState ? (
+            <Suspense fallback={<p className="muted">Cargando el constructor…</p>}>
+              <Builder
+                info={boot.builder}
+                examples={boot.examples.filter((x) => x.case.type === 'model')}
+                state={builderState}
+                onChange={setBuilderState}
+                onStarted={(id) => {
+                  refreshRuns()
+                  setView({ kind: 'run', id })
+                }}
+              />
+            </Suspense>
+          ) : view.kind === 'editor' ? (
             <CaseEditor
-              caseTypes={boot.caseTypes}
+              caseTypes={boot.caseTypes.filter((t) => !t.builder)}
               materials={boot.materials}
-              examples={boot.examples}
+              examples={boot.examples.filter((x) => x.case.type !== 'model')}
               state={form}
               onChange={setForm}
               onStarted={(id) => {
@@ -135,9 +197,9 @@ export default function App() {
                 setView({ kind: 'run', id })
               }}
             />
-          ) : (
+          ) : view.kind === 'run' ? (
             <RunPanel key={view.id} runId={view.id} onChanged={refreshRuns} onEdit={editCopy} onDeleted={() => setView({ kind: 'editor' })} />
-          )}
+          ) : null}
         </main>
       </div>
     </div>

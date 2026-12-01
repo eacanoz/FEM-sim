@@ -45,14 +45,19 @@ def _field(key, default):
 
 def case_type_schema(name):
 
-    """{'name', 'doc', 'sections': [{'name', 'fields': [...]}]} of one type of case."""
+    """{'name', 'doc', 'sections': [{'name', 'fields': [...]}], 'lists': [{'name', 'fields'}] ([[bc]]), 'builder'} of one type of case."""
 
     cls = Cases.CASE_TYPES[name]
     doc = inspect.cleandoc(cls.__doc__ or '')
     sections = [{'name': section, 'fields': [_field(key, default) for key, default in defaults.items()]}
                 for section, defaults in cls.defaults.items()]
 
-    return {'name': name, 'title': doc.splitlines()[0] if doc else name, 'doc': doc, 'sections': sections}
+    lists = [{'name': item, 'fields': [_field(key, default) for key, default in defaults.items()]}
+             for item, defaults in getattr(cls, 'lists', {}).items()]
+
+    # builder: the interface edits this type in its own editor (the model builder) and not in the generic form of sections
+    return {'name': name, 'title': doc.splitlines()[0] if doc else name, 'doc': doc, 'sections': sections, 'lists': lists,
+            'builder': getattr(cls, 'builder', None)}
 
 
 def case_types_schema():

@@ -1,0 +1,41 @@
+# Modelo construido como datos (el constructor de modelos de la interfaz edita este mismo tipo de caso):
+#   python -m femsim examples/casos/placa_con_orificio.toml
+# Placa de 2 x 1 m con un orificio caliente (150 C) que se enfria por conveccion en los lados izquierdo y derecho; arriba y abajo estan
+# aislados (un borde sin condicion es el natural de la fisica). Estacionario, T3 de gmsh.
+
+type = "model"
+name = "placa_con_orificio"
+
+[geometry]
+shape = "rectangle_with_hole"
+width = 2.0
+height = 1.0
+hole_radius = 0.25
+mesh_size = 0.06
+
+[material]
+k = 15.0
+
+[physics]
+kind = "heat"
+
+[[bc]]
+boundary = "hole"
+type = "temperature"
+value = 150.0
+
+[[bc]]
+boundary = "left"
+type = "convection"
+h = 20.0
+T_ext = 25.0
+
+[[bc]]
+boundary = "right"
+type = "convection"
+h = 20.0
+T_ext = 25.0
+
+[output]
+directory = "resultados_casos"
+vtk = true

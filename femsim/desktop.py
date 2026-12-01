@@ -3,7 +3,7 @@
     python -m femsim.desktop                    # opens the window (pip install femsim[desktop]; Windows needs the WebView2 runtime)
     python -m femsim.desktop --workspace DIR    # where the runs are kept (default FEMSIM_WORKSPACE or ~/.femsim/runs)
     python -m femsim.desktop --check            # starts the server, asks it for its state and leaves: a smoke test, also of the packaged app
-    python -m femsim.desktop --selftest         # the same and solves a small case in its own process (what the packaged app must be able to do)
+    python -m femsim.desktop --selftest         # the same, previews a mesh and solves a small case and a small model in their own processes
     python -m femsim.desktop --browser          # no window: serves and opens the default browser (the desktop app without pywebview)
 
 The server listens only on 127.0.0.1 on a free port. Closing the window stops it, and with it any run still going (it asks first). The runs
@@ -91,39 +91,60 @@ def check(server):
                 f"interfaz: {interface}", f"carpeta de ejecuciones: {health['workspace']}"]
 
 
-SELFTEST_CASE = {'type': 'slit_die', 'name': 'autoprueba', 'material': {'file': 'POLYFORT_FPP30GFC_K1079'}, 'geometry': {'nx': 20, 'ny': 6},
-                 'process': {'flow_rate': 5.0e-5}}
+SELFTEST_CASES = [
+    {'type': 'slit_die', 'name': 'autoprueba', 'material': {'file': 'POLYFORT_FPP30GFC_K1079'}, 'geometry': {'nx': 20, 'ny': 6},
+     'process': {'flow_rate': 5.0e-5}},
+    # a model: gmsh meshes the shape, the solver gets the boundary conditions (what the model builder needs the package to carry)
+    {'type': 'model', 'name': 'autoprueba_modelo', 'geometry': {'shape': 'rectangle', 'width': 2.0, 'height': 0.5, 'mesh_size': 0.25},
+     'bc': [{'boundary': 'left', 'type': 'temperature', 'value': 100.0}, {'boundary': 'right', 'type': 'temperature', 'value': 20.0}]},
+]
 
 
 def selftest(server, timeout=300.0):
 
-    """End to end: a small slit die case through the API (own process, JAX, the linear solver), what the packaged application needs to
-    prove it carries everything. Returns (ok, lines)."""
+    """End to end, as the packaged application has to be able to do: the preview of a mesh (gmsh in its own process), a small slit die case
+    and a small model through the API (own process, JAX, the linear solver). Returns (ok, lines)."""
 
     import json
     from urllib.request import Request, urlopen
 
-    request = Request(f"{server.url}/api/runs", data=json.dumps({'case': SELFTEST_CASE}).encode(), headers={'Content-Type': 'application/json'})
-    run = json.load(urlopen(request, timeout=30))
+    def post(path, body):
+        request = Request(f"{server.url}{path}", data=json.dumps(body).encode(), headers={'Content-Type': 'application/json'})
+        return json.load(urlopen(request, timeout=120))
 
-    start = time.time()
-    while True:
-        detail = json.load(urlopen(f"{server.url}/api/runs/{run['id']}", timeout=30))
-        if detail['status'] in ('done', 'failed', 'cancelled', 'interrupted') or time.time() - start > timeout:
-            break
-        time.sleep(0.5)
+    lines, ok = [], True
 
-    events = [json.loads(line[len('data: '):]) for line in urlopen(f"{server.url}/api/runs/{run['id']}/events", timeout=30).read().decode('utf-8').splitlines()
-              if line.startswith('data: ')]
-    solver = next((e['text'] for e in events if e.get('text') and 'Solver:' in e['text']), 'solver no identificado')
-    lines = [f"autoprueba: {detail['status']} en {time.time() - start:.1f} s", solver]
+    mesh = post('/api/preview-mesh', {'geometry': {'shape': 'rectangle', 'mesh_size': 0.25}})
+    lines.append(f"malla (gmsh): {mesh['n_elements']} elementos, bordes {', '.join(b['name'] for b in mesh['boundaries'])}")
+    ok = ok and mesh['n_elements'] > 0 and len(mesh['boundaries']) == 4
 
-    if detail['status'] != 'done':
-        return False, lines + [detail.get('error') or 'sin resultado']
+    for case in SELFTEST_CASES:
+        run = post('/api/runs', {'case': case})
+        start = time.time()
+        while True:
+            detail = json.load(urlopen(f"{server.url}/api/runs/{run['id']}", timeout=30))
+            if detail['status'] in ('done', 'failed', 'cancelled', 'interrupted') or time.time() - start > timeout:
+                break
+            time.sleep(0.5)
 
-    results = detail['records'][0]['results']
-    lines.append(f"caida de presion {results['pressure_drop']:.6g} Pa, convergido: {results['converged']}")
-    return bool(results['converged']), lines
+        events = [json.loads(line[len('data: '):]) for line in urlopen(f"{server.url}/api/runs/{run['id']}/events", timeout=30).read().decode('utf-8').splitlines()
+                  if line.startswith('data: ')]
+        solver = next((e['text'] for e in events if e.get('text') and 'Solver:' in e['text']), 'solver no identificado')
+        lines.append(f"{case['name']}: {detail['status']} en {time.time() - start:.1f} s ({solver.replace('[INFO] ', '')})")
+
+        if detail['status'] != 'done':
+            lines.append(detail.get('error') or 'sin resultado')
+            return False, lines
+
+        results = detail['records'][0]['results']
+        if case['type'] == 'model':
+            lines.append(f"T entre {results['T_min']:.6g} y {results['T_max']:.6g}")
+            ok = ok and abs(results['T_min'] - 20.0) < 1e-6 and abs(results['T_max'] - 100.0) < 1e-6
+        else:
+            lines.append(f"caida de presion {results['pressure_drop']:.6g} Pa, convergido: {results['converged']}")
+            ok = ok and bool(results['converged'])
+
+    return ok, lines
 
 
 def main(argv=None):
@@ -134,7 +155,7 @@ def main(argv=None):
     parser.add_argument('--port', type=int, help='puerto local (por defecto uno libre)')
     parser.add_argument('--jobs', type=int, default=1, help='ejecuciones simultaneas')
     parser.add_argument('--check', action='store_true', help='arranca el servidor, lo comprueba y sale')
-    parser.add_argument('--selftest', action='store_true', help='como --check y ademas resuelve un caso pequeno (proceso, JAX y solver)')
+    parser.add_argument('--selftest', action='store_true', help='como --check y ademas malla una geometria y resuelve un caso y un modelo pequenos (gmsh, procesos, JAX y solver)')
     parser.add_argument('--browser', action='store_true', help='sin ventana propia: abre el navegador predeterminado')
     parser.add_argument('--debug', action='store_true', help='herramientas de desarrollo en la ventana')
     args = parser.parse_args(argv)

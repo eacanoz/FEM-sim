@@ -149,13 +149,23 @@ function tomlValue(v: unknown): string {
 const tomlKey = (k: string) => (/^[A-Za-z0-9_-]+$/.test(k) ? k : JSON.stringify(k))
 
 /** El caso como archivo TOML, ejecutable también por la línea de órdenes: python -m femsim caso.toml */
+const isTables = (v: unknown): v is Record<string, unknown>[] =>
+  Array.isArray(v) && v.length > 0 && v.every((item) => item !== null && typeof item === 'object' && !Array.isArray(item))
+
 export function toToml(data: CaseData): string {
   const lines: string[] = []
-  for (const [k, v] of Object.entries(data)) if (typeof v !== 'object' || Array.isArray(v)) lines.push(`${tomlKey(k)} = ${tomlValue(v)}`)
+  for (const [k, v] of Object.entries(data)) if (!isTables(v) && (typeof v !== 'object' || Array.isArray(v))) lines.push(`${tomlKey(k)} = ${tomlValue(v)}`)
   for (const [k, v] of Object.entries(data)) {
     if (v === null || typeof v !== 'object' || Array.isArray(v)) continue
     lines.push('', `[${tomlKey(k)}]`)
     for (const [kk, vv] of Object.entries(v as Record<string, unknown>)) lines.push(`${tomlKey(kk)} = ${tomlValue(vv)}`)
+  }
+  for (const [k, v] of Object.entries(data)) {
+    if (!isTables(v)) continue
+    for (const item of v) {
+      lines.push('', `[[${tomlKey(k)}]]`)
+      for (const [kk, vv] of Object.entries(item)) lines.push(`${tomlKey(kk)} = ${tomlValue(vv)}`)
+    }
   }
   return lines.join('\n') + '\n'
 }
