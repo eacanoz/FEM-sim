@@ -2,9 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../api'
 import { toToml } from '../caseModel'
 import {
-  buildGeometry, buildModelCase, newBc, physicsOf, shapeOf, shapeParams, staticBoundaries, stateFromModelCase, withPhysicsDefaults, withShapeDefaults,
+  buildGeometry, buildModelCase, canBeAxisymmetric, newBc, physicsOf, shapeOf, shapeParams, staticBoundaries, stateFromModelCase, visibleSettings,
+  withMaterialFile, withPhysics, withShapeDefaults,
 } from '../builder/model'
-import type { BcRow, BuilderErrors, BuilderInfo, BuilderState } from '../builder/model'
+import type { BcRow, BuilderErrors, BuilderInfo, BuilderState, MaterialInfo } from '../builder/model'
 import type { PreviewMesh } from '../meshData'
 import type { CaseData, Example, Validation } from '../types'
 import { download } from '../util'
@@ -18,10 +19,24 @@ const LABELS: Record<string, string> = {
   mu: 'viscosidad μ [Pa·s]', source: 'fuente Q [W/m³]', initial: 'temperatura inicial [°C]', inertia: 'con inercia (Navier–Stokes)',
   total_time: 'tiempo total [s]', time_step: 'paso de tiempo [s]', theta: 'θ (1 = Euler implícito, 0.5 = Crank–Nicolson)',
   h: 'h [W/m²·K]', T_ext: 'T exterior [°C]', emissivity: 'emisividad ε', ux: 'ux [m/s]', uy: 'uy [m/s]', p: 'presión p [Pa]',
+  temperature: 'temperatura de la ley de viscosidad [°C]', viscous_heating: 'con calentamiento viscoso',
 }
 
-const bcLabel = (type: string, key: string) =>
-  key === 'value' ? (type === 'temperature' ? 'T [°C]' : type === 'flux' ? 'q saliente [W/m²]' : 'valor') : (LABELS[key] ?? key)
+const bcLabel = (type: string, key: string, axisymmetric: boolean) =>
+  key === 'value' ? (type === 'temperature' ? 'T [°C]' : type === 'flux' ? 'q saliente [W/m²]' : 'valor')
+    : key === 'q' ? (axisymmetric ? 'caudal Q [m³/s]' : 'caudal q [m²/s por unidad de profundidad]')
+    : (LABELS[key] ?? key)
+
+/** Una línea con la ley de viscosidad de un material de biblioteca: su modelo y sus parámetros. */
+function lawSummary(material: MaterialInfo | null): string {
+  const law = material?.viscosity
+  if (!law) return 'Sin ley de viscosidad: hay que dar μ.'
+  const { model, ...params } = law
+  const format = (v: unknown) =>
+    typeof v !== 'number' ? String(v) : Math.abs(v) >= 1e5 || (v !== 0 && Math.abs(v) < 1e-3) ? v.toExponential(3).replace('e+', 'e') : String(Number(v.toPrecision(4)))
+  const shown = Object.entries(params).slice(0, 5).map(([k, v]) => `${k} = ${format(v)}`)
+  return `Viscosidad: ${model} (${shown.join(', ')}${Object.keys(params).length > 5 ? ', …' : ''})`
+}
 
 function Field({ id, label, value, placeholder, error, onChange, disabled }: {
   id: string
@@ -44,6 +59,7 @@ function Field({ id, label, value, placeholder, error, onChange, disabled }: {
 
 interface Props {
   info: BuilderInfo
+  materials: string[]
   examples: Example[]
   state: BuilderState
   onChange: (state: BuilderState) => void
@@ -51,13 +67,14 @@ interface Props {
 }
 
 /** El constructor de modelos: geometría (con la malla a la vista y sus bordes con nombre), material y física, condiciones de cada borde y estudio. */
-export default function Builder({ info, examples, state, onChange, onStarted }: Props) {
+export default function Builder({ info, materials, examples, state, onChange, onStarted }: Props) {
   const [preview, setPreview] = useState<PreviewMesh | null>(null)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [hover, setHover] = useState<string | null>(null)
   const [rowHover, setRowHover] = useState<string | null>(null)
   const [uploads, setUploads] = useState<{ name: string; size: number }[]>([])
+  const [materialInfo, setMaterialInfo] = useState<MaterialInfo | null>(null)
   const [validation, setValidation] = useState<Validation | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [message, setMessage] = useState<string | null>(null)
@@ -81,6 +98,17 @@ export default function Builder({ info, examples, state, onChange, onStarted }: 
   useEffect(() => {
     api.uploads().then(setUploads).catch(() => undefined)
   }, [])
+
+  // lo que dice el servidor del material de biblioteca elegido (propiedades y ley de viscosidad)
+  useEffect(() => {
+    setMaterialInfo(null)
+    if (!state.materialFile) return
+    let current = true
+    api.materialInfo(state.materialFile).then((m) => current && setMaterialInfo(m)).catch(() => undefined)
+    return () => {
+      current = false
+    }
+  }, [state.materialFile])
 
   // la malla de la geometría, tras una pausa al escribir
   useEffect(() => {
@@ -145,14 +173,13 @@ export default function Builder({ info, examples, state, onChange, onStarted }: 
     onChange({ ...next, bcs: known ? state.bcs.filter((b) => known.includes(b.boundary)) : state.bcs })
   }
 
-  const changePhysics = (name: string) => {
-    const next = physicsOf(info, name)
-    onChange(withPhysicsDefaults({
-      ...state,
-      physics: name,
-      bcs: state.bcs.map((row) => newBc(info, name, row.boundary)),
-      study: next?.transient ? state.study : { ...state.study, kind: 'steady' },
-    }, info))
+  const changePhysics = (name: string) => onChange(withPhysics(state, info, name))
+
+  // En un modelo axisimétrico el borde 'left' es el eje: el flujo necesita ahí la condición de simetría (se añade al activarlo).
+  const toggleAxisymmetric = (on: boolean) => {
+    const needsAxis = on && state.shape === 'rectangle' && (physics?.bc_types.some((t) => t.name === 'symmetry') ?? false)
+    const hasAxis = state.bcs.some((b) => b.boundary === 'left' && b.type === 'symmetry')
+    onChange({ ...state, axisymmetric: on, bcs: needsAxis && !hasAxis ? [...state.bcs, newBc(info, state.physics, 'left', 'symmetry')] : state.bcs })
   }
 
   const addBc = (boundary?: string) => {
@@ -309,6 +336,15 @@ export default function Builder({ info, examples, state, onChange, onStarted }: 
                 </select>
               </div>
             </div>
+
+            {canBeAxisymmetric(info, state.shape) && (
+              <div className="field check">
+                <input id="axisymmetric" type="checkbox" checked={state.axisymmetric} onChange={(e) => toggleAxisymmetric(e.target.checked)} />
+                <label htmlFor="axisymmetric" style={{ fontFamily: 'inherit' }}>
+                  Axisimétrico: x = r, y = z, el borde <code>left</code> es el eje (tubos, toberas, barriles)
+                </label>
+              </div>
+            )}
           </div>
 
           <MeshPreview preview={preview} loading={previewing} error={previewError} assigned={assigned} highlight={rowHover} onHover={setHover} onPick={pick} />
@@ -325,12 +361,29 @@ export default function Builder({ info, examples, state, onChange, onStarted }: 
           </select>
           <span className="muted">{physics?.doc}</span>
         </div>
+        {physics?.uses_law && (
+          <div className="field" style={{ marginBottom: 12, maxWidth: 520 }}>
+            <label htmlFor="material-file" style={{ fontFamily: 'inherit' }}>material</label>
+            <select id="material-file" value={state.materialFile} onChange={(e) => onChange(withMaterialFile(state, info, e.target.value))}>
+              <option value="">Propiedades constantes (μ fija)</option>
+              {materials.map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+            <span className="muted" style={{ fontSize: 12 }}>
+              {state.materialFile
+                ? `${lawSummary(materialInfo)}. Los campos vacíos usan los valores del material; si da μ, la ley no se usa.`
+                : 'Con un material de biblioteca la viscosidad es su ley: adelgazante y dependiente de la temperatura.'}
+            </span>
+          </div>
+        )}
         <div className="fields">
           {Object.keys(physics?.material ?? {}).map((key) => (
             <Field key={key} id={`m-${key}`} label={LABELS[key] ?? key} value={state.material[key] ?? ''} error={errors[`material.${key}`]}
+              placeholder={state.materialFile ? (materialInfo?.properties[key] !== undefined ? `del material: ${materialInfo.properties[key]}` : key === 'mu' ? 'de la ley' : 'del material') : undefined}
               onChange={(v) => setIn('material', key, v)} />
           ))}
-          {Object.entries(physics?.settings ?? {}).map(([key, def]) =>
+          {visibleSettings(info, state).map((key) => [key, physics?.settings[key]] as const).map(([key, def]) =>
             typeof def === 'boolean' ? (
               <div className="field check" key={key}>
                 <input id={`s-${key}`} type="checkbox" checked={state.settings[key] === true} onChange={(e) => setIn('settings', key, e.target.checked)} />
@@ -380,7 +433,7 @@ export default function Builder({ info, examples, state, onChange, onStarted }: 
               </div>
               <div className="params">
                 {Object.entries(type?.params ?? {}).map(([key, def]) => (
-                  <Field key={key} id={`bc-${i}-${key}`} label={bcLabel(row.type, key)} value={row.params[key] ?? ''} error={errors[`bc.${i}.${key}`]}
+                  <Field key={key} id={`bc-${i}-${key}`} label={bcLabel(row.type, key, state.axisymmetric)} value={row.params[key] ?? ''} error={errors[`bc.${i}.${key}`]}
                     placeholder={def === null ? 'obligatorio' : String(def)} onChange={(v) => updateBc(i, { params: { ...row.params, [key]: v } })} />
                 ))}
               </div>

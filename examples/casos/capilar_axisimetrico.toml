@@ -1,0 +1,56 @@
+# Fundido en un capilar (tubo de revolucion) con el constructor de modelos: el plano meridiano (x = r, y = z) de un tubo de radio 0.5 mm y
+# 16 mm de largo, con la ley Cross-WLF de un material de la biblioteca y el calentamiento viscoso.
+#   python -m femsim examples/casos/capilar_axisimetrico.toml
+#
+# En un modelo axisimetrico el borde "left" es el eje (r = 0) y necesita la simetria; "bottom" es la entrada con el caudal Q [m3/s]
+# (la tasa de corte aparente de pared es 4 Q / (pi R^3): 600 1/s con este caudal), "top" la salida y "right" la pared.
+
+type = "model"
+name = "capilar_axisimetrico"
+
+[geometry]
+shape = "rectangle"
+width = 0.5e-3                        # radio [m]
+height = 16.0e-3                      # largo [m]
+mesh_size = 8.0e-5
+axisymmetric = true
+
+[material]
+file = "POLYFORT_FPP30GFC_K1079"
+
+[physics]
+kind = "flow_heat"
+initial = 230.0
+viscous_heating = true
+
+[[bc]]
+boundary = "left"
+type = "symmetry"
+
+[[bc]]
+boundary = "bottom"
+type = "inlet_flow"
+q = 5.9e-8
+
+[[bc]]
+boundary = "bottom"
+type = "temperature"
+value = 230.0
+
+[[bc]]
+boundary = "right"
+type = "no_slip"
+
+[[bc]]
+boundary = "right"
+type = "temperature"
+value = 230.0
+
+[[bc]]
+boundary = "top"
+type = "outlet"
+p = 0.0
+
+[output]
+directory = "resultados_casos"
+vtk = true

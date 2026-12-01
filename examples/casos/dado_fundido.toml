@@ -1,0 +1,57 @@
+# Fundido en un dado de rendija plana construido con el constructor de modelos: flujo y calor acoplados, con la ley de viscosidad
+# Cross-WLF de un material de la biblioteca y calentamiento viscoso. Es el mismo problema que el tipo "slit_die" (la mitad de la rendija
+# por simetria), con otra malla: la caida de presion coincide con la de ese caso al 1 % con esta malla (al 0.2 % con mesh_size = 1.2e-4).
+#   python -m femsim examples/casos/dado_fundido.toml
+#
+# El borde "bottom" es el plano de simetria, "top" la pared y "left" la entrada con un caudal q [m2/s por unidad de profundidad, en la mitad
+# de la rendija]: el perfil parabolico se pone solo (con el maximo en el borde que toca la simetria).
+
+type = "model"
+name = "dado_fundido"
+
+[geometry]
+shape = "rectangle"
+width = 20.0e-3                       # largo del dado [m]
+height = 1.0e-3                       # semiapertura [m]
+mesh_size = 2.0e-4
+elements = "quadrilaterals"
+
+[material]
+file = "POLYFORT_FPP30GFC_K1079"      # biblioteca de materiales: densidad, Cp, k y ley de viscosidad
+
+[physics]
+kind = "flow_heat"
+initial = 230.0                       # temperatura inicial y de arranque de la ley [°C]
+viscous_heating = true
+
+[[bc]]
+boundary = "left"
+type = "inlet_flow"
+q = 1.0e-4
+
+[[bc]]
+boundary = "left"
+type = "temperature"
+value = 230.0
+
+[[bc]]
+boundary = "bottom"
+type = "symmetry"
+
+[[bc]]
+boundary = "top"
+type = "no_slip"
+
+[[bc]]
+boundary = "top"
+type = "temperature"
+value = 230.0
+
+[[bc]]
+boundary = "right"
+type = "outlet"
+p = 0.0
+
+[output]
+directory = "resultados_casos"
+vtk = true

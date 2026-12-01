@@ -10,6 +10,7 @@ export interface ShapeInfo {
   doc: string
   params: Record<string, number | null> // null: opcional
   boundaries: string[]
+  axisymmetric: boolean // puede ser el plano meridiano de un cuerpo de revolución
 }
 
 export interface BcTypeInfo {
@@ -22,10 +23,11 @@ export interface PhysicsInfo {
   name: string
   title: string
   doc: string
-  material: Record<string, number>
+  material: Record<string, number> // propiedades que usa, con su valor por defecto sin material de biblioteca
   settings: Record<string, number | boolean>
   fields: string[]
   transient: boolean
+  uses_law: boolean // la viscosidad puede ser la ley de un material de biblioteca
   bc_types: BcTypeInfo[]
 }
 
@@ -34,7 +36,18 @@ export interface BuilderInfo {
   physics: PhysicsInfo[]
   study: Record<string, number | string>
   elements: string[]
-  geometry_defaults: Record<string, number | string | null>
+  geometry_defaults: Record<string, number | string | boolean | null>
+}
+
+/** Lo que el servidor dice de un material de la biblioteca (GET /api/materials/{name}). */
+export interface MaterialInfo {
+  id: string
+  name: string
+  source: string | null
+  properties: Record<string, number>
+  viscosity: ({ model: string } & Record<string, unknown>) | null
+  pvt: boolean
+  kinetics: boolean
 }
 
 export interface BcRow {
@@ -47,10 +60,12 @@ export interface BuilderState {
   name: string
   shape: string
   geometry: Record<string, string> // parámetros de la forma y mesh_size, como texto
+  axisymmetric: boolean
   elements: string
   file: string
+  materialFile: string // material de la biblioteca ('' = propiedades constantes)
   physics: string
-  material: Record<string, string>
+  material: Record<string, string> // '' = el del archivo o el de la física
   settings: Record<string, string | boolean>
   study: { kind: string; total_time: string; time_step: string; theta: string }
   bcs: BcRow[]
@@ -63,6 +78,9 @@ const text = (v: unknown) => (v === null || v === undefined ? '' : String(v))
 export const shapeOf = (info: BuilderInfo, name: string) => info.shapes.find((s) => s.name === name)
 export const physicsOf = (info: BuilderInfo, name: string) => info.physics.find((p) => p.name === name)
 
+/** ¿Admite la forma elegida ser axisimétrica? (un archivo sí: lo comprueba el servidor al leerlo). */
+export const canBeAxisymmetric = (info: BuilderInfo, shape: string) => shape === 'file' || shapeOf(info, shape)?.axisymmetric === true
+
 export function initialBuilderState(info: BuilderInfo): BuilderState {
   const shape = info.shapes[0]
   const physics = info.physics[0]
@@ -70,15 +88,17 @@ export function initialBuilderState(info: BuilderInfo): BuilderState {
     name: '',
     shape: shape.name,
     geometry: {},
+    axisymmetric: false,
     elements: 'triangles',
     file: '',
+    materialFile: '',
     physics: physics.name,
     material: {},
     settings: {},
     study: { kind: 'steady', total_time: text(info.study.total_time), time_step: text(info.study.time_step), theta: text(info.study.theta) },
     bcs: [],
   }
-  return withShapeDefaults(withPhysicsDefaults(state, info), info)
+  return withShapeDefaults(withPhysics(state, info, physics.name), info)
 }
 
 /** El estado con los valores por defecto de la forma elegida (mantiene el tamaño de malla y lo que el usuario ya escribió de esa forma). */
@@ -87,16 +107,35 @@ export function withShapeDefaults(state: BuilderState, info: BuilderInfo): Build
   const geometry = { ...state.geometry }
   geometry.mesh_size ??= text(info.geometry_defaults.mesh_size)
   for (const [key, value] of Object.entries(shape?.params ?? {})) geometry[key] ??= text(value)
-  return { ...state, geometry }
+  return { ...state, geometry, axisymmetric: state.axisymmetric && canBeAxisymmetric(info, state.shape) }
 }
 
-export function withPhysicsDefaults(state: BuilderState, info: BuilderInfo): BuilderState {
-  const physics = physicsOf(info, state.physics)
-  const material = { ...state.material }
-  const settings = { ...state.settings }
-  for (const [key, value] of Object.entries(physics?.material ?? {})) material[key] ??= text(value)
-  for (const [key, value] of Object.entries(physics?.settings ?? {})) settings[key] ??= typeof value === 'boolean' ? value : text(value)
-  return { ...state, material, settings }
+/** Los ajustes de una física son suyos (cada una tiene sus valores por defecto): al cambiar de física se parte de los de la nueva. */
+function settingsOf(physics: PhysicsInfo | undefined): Record<string, string | boolean> {
+  return Object.fromEntries(Object.entries(physics?.settings ?? {}).map(([k, v]) => [k, typeof v === 'boolean' ? v : text(v)]))
+}
+
+/** Las propiedades del material: vacías con un material de biblioteca (valen las suyas), con su valor por defecto sin él. */
+function materialOf(physics: PhysicsInfo | undefined, materialFile: string, previous: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(physics?.material ?? {}).map(([k, v]) => [k, materialFile ? '' : (previous[k] || text(v))]))
+}
+
+/** Cambia de física: sus ajustes y propiedades, y las condiciones pasan a ser del mismo borde con el primer tipo de la física nueva. */
+export function withPhysics(state: BuilderState, info: BuilderInfo, name: string): BuilderState {
+  const physics = physicsOf(info, name)
+  return {
+    ...state,
+    physics: name,
+    settings: settingsOf(physics),
+    material: materialOf(physics, state.materialFile, state.material),
+    study: physics?.transient ? state.study : { ...state.study, kind: 'steady' },
+    bcs: state.bcs.map((row) => newBc(info, name, row.boundary)),
+  }
+}
+
+/** Elige el material de la biblioteca ('' = propiedades constantes, que vuelven a sus valores por defecto). */
+export function withMaterialFile(state: BuilderState, info: BuilderInfo, file: string): BuilderState {
+  return { ...state, materialFile: file, material: materialOf(physicsOf(info, state.physics), file, {}) }
 }
 
 /** Una fila de condición nueva de ese tipo, con los valores por defecto del tipo. */
@@ -114,6 +153,11 @@ export function staticBoundaries(info: BuilderInfo, state: BuilderState): string
 /** Los parámetros de la forma que el usuario puede ver/editar. */
 export function shapeParams(info: BuilderInfo, state: BuilderState): string[] {
   return Object.keys(shapeOf(info, state.shape)?.params ?? {})
+}
+
+/** Los ajustes de la física que se muestran: la temperatura de la ley solo importa con un material de biblioteca. */
+export function visibleSettings(info: BuilderInfo, state: BuilderState): string[] {
+  return Object.keys(physicsOf(info, state.physics)?.settings ?? {}).filter((key) => key !== 'temperature' || state.materialFile !== '')
 }
 
 function num(errors: BuilderErrors, where: string, raw: string | undefined, required: boolean): number | undefined {
@@ -134,6 +178,7 @@ export function buildGeometry(info: BuilderInfo, state: BuilderState): { geometr
   const size = num(errors, 'geometry.mesh_size', state.geometry.mesh_size, true)
   if (size !== undefined) geometry.mesh_size = size
   if (state.elements !== 'triangles') geometry.elements = state.elements
+  if (state.axisymmetric && canBeAxisymmetric(info, state.shape)) geometry.axisymmetric = true
 
   if (state.shape === 'file') {
     if (!state.file) errors['geometry.file'] = 'elija o suba un archivo .msh'
@@ -156,15 +201,17 @@ export function buildModelCase(info: BuilderInfo, state: BuilderState): { data: 
   data.geometry = geometry
 
   if (physics) {
-    const material: Record<string, number> = {}
+    const material: Record<string, unknown> = {}
+    if (state.materialFile) material.file = state.materialFile
     for (const key of Object.keys(physics.material)) {
-      const value = num(errors, `material.${key}`, state.material[key], true)
+      const value = num(errors, `material.${key}`, state.material[key], !state.materialFile) // con material de biblioteca, vacío = el suyo
       if (value !== undefined) material[key] = value
     }
     data.material = material
 
     const settings: Record<string, unknown> = { kind: physics.name }
-    for (const [key, def] of Object.entries(physics.settings)) {
+    for (const key of visibleSettings(info, state)) {
+      const def = physics.settings[key]
       const raw = state.settings[key]
       if (typeof def === 'boolean') settings[key] = raw === true
       else {
@@ -206,19 +253,23 @@ export function stateFromModelCase(info: BuilderInfo, data: CaseData): BuilderSt
   const section = (name: string) => (data[name] && typeof data[name] === 'object' && !Array.isArray(data[name]) ? (data[name] as Record<string, unknown>) : {})
   const geometry = section('geometry')
   const physics = section('physics')
+  const material = section('material')
 
   if (typeof data.name === 'string') state.name = data.name
   if (typeof geometry.shape === 'string' && (geometry.shape === 'file' || shapeOf(info, geometry.shape))) state.shape = geometry.shape
   if (typeof geometry.elements === 'string') state.elements = geometry.elements
   if (typeof geometry.file === 'string') state.file = geometry.file
-  if (typeof physics.kind === 'string' && physicsOf(info, physics.kind)) state.physics = physics.kind
+  state.axisymmetric = geometry.axisymmetric === true
+  if (typeof material.file === 'string') state.materialFile = material.file
 
-  state = withPhysicsDefaults({ ...state, material: {}, settings: {} }, info)
+  const kind = typeof physics.kind === 'string' && physicsOf(info, physics.kind) ? physics.kind : state.physics
+  state = withPhysics({ ...state, bcs: [] }, info, kind)
   state = withShapeDefaults({ ...state, geometry: {} }, info)
 
   for (const key of Object.keys(state.geometry)) if (geometry[key] !== undefined && geometry[key] !== null) state.geometry[key] = text(geometry[key])
-  for (const [key, value] of Object.entries(section('material'))) if (key in state.material) state.material[key] = text(value)
-  for (const [key, value] of Object.entries(physics)) if (key in state.settings) state.settings[key] = typeof state.settings[key] === 'boolean' ? value === true : text(value)
+  for (const key of Object.keys(state.material)) if (material[key] !== undefined && material[key] !== null) state.material[key] = text(material[key])
+  for (const [key, value] of Object.entries(physics))
+    if (key in state.settings && value !== null) state.settings[key] = typeof state.settings[key] === 'boolean' ? value === true : text(value)
 
   const study = section('study')
   if (study.kind === 'transient') state.study.kind = 'transient'

@@ -31,7 +31,7 @@ def case(geometry, physics='heat', bc=(), study=None, material=None, settings=No
 def solve(data):
     """(model, mesh) of a case dictionary, solved."""
     _, params, _ = Cases.resolve(data)
-    model, mesh = ModelBuilder.build(params)
+    model, mesh, _ = ModelBuilder.build(params)
     model.solve()
     return model, mesh
 
@@ -79,6 +79,18 @@ def test_shapes_and_their_boundaries():
 
     quads = ModelBuilder.make_mesh({**ModelBuilder.geometry_defaults(), 'shape': 'rectangle', 'elements': 'quadrilaterals', 'mesh_size': 0.1})
     assert quads.element_type == 'quad4' and len(quads.groups['left']) > 0
+
+
+def test_quadrilateral_meshes_are_always_of_one_element_type():
+    # a coarse size in a thin gap leaves triangles after the recombination: the mesh is rebuilt by subdivision, always pure quadrilaterals
+    for geometry in ({'shape': 'rectangle', 'width': 20e-3, 'height': 1e-3, 'mesh_size': 4e-4},
+                     {'shape': 'rectangle', 'width': 1.0, 'height': 0.1, 'mesh_size': 0.08},
+                     {'shape': 'disk', 'radius': 0.5, 'mesh_size': 0.4},
+                     {'shape': 'rectangle_with_hole', 'width': 1.0, 'height': 1.0, 'hole_radius': 0.3, 'mesh_size': 0.3}):
+        mesh = ModelBuilder.make_mesh({**ModelBuilder.geometry_defaults(), 'elements': 'quadrilaterals', **geometry})
+        assert mesh.element_type == 'quad4', geometry
+        assert all(len(e.nodes) == 4 for e in mesh.EL) and mesh.getNoE() > 4, geometry
+        assert all(len(edges) > 0 for edges in mesh.groups.values()), geometry
 
 
 def test_heat_in_a_bar_is_linear():
@@ -222,7 +234,7 @@ def test_msh_files_are_read_with_their_groups():
         try:
             _, params, _ = Cases.resolve(case({'shape': 'file', 'file': 'cuadrado.msh'},
                                               bc=[{'boundary': 'frio', 'type': 'temperature', 'value': 0.0}]))
-            model, _ = ModelBuilder.build(params)
+            model, _, _ = ModelBuilder.build(params)
             _, params, _ = Cases.resolve(case({'shape': 'file', 'file': 'cuadrado.msh'}, bc=[{'boundary': 'nada', 'type': 'temperature', 'value': 0.0}]))
             try:
                 ModelBuilder.build(params)
@@ -297,7 +309,7 @@ def test_describe_is_plain_data():
 
 
 if __name__ == "__main__":
-    tests = [test_shapes_and_their_boundaries, test_heat_in_a_bar_is_linear, test_heat_in_an_annulus_is_logarithmic,
+    tests = [test_shapes_and_their_boundaries, test_quadrilateral_meshes_are_always_of_one_element_type, test_heat_in_a_bar_is_linear, test_heat_in_an_annulus_is_logarithmic,
              test_heat_flux_source_and_convection_balance, test_a_plate_with_a_hole_runs_and_is_bounded, test_transient_heat_reaches_the_steady_state,
              test_flow_in_a_channel_conserves_the_flow_rate, test_checks_name_the_condition, test_msh_files_are_read_with_their_groups,
              test_case_type_end_to_end_and_command_line, test_describe_is_plain_data]

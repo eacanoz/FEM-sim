@@ -6,7 +6,7 @@ Endpoints (JSON unless said; every one under /api):
 
     GET    /health                      version and workspace
     GET    /case-types                  the types of case with their sections and keys (femsim/server/schema.py)
-    GET    /materials                   names of the material library
+    GET    /materials, /materials/{name}   names of the material library; one material: properties and viscosity law
     GET    /examples                    the case files of examples/casos as dictionaries
     GET    /model-builder               the shapes and physics of the model builder (Source/ModelBuilder.py describe()) and the geometry defaults
     POST   /preview-mesh                {geometry} -> the mesh of the geometry (own process) with its boundaries as groups, or 422
@@ -138,6 +138,13 @@ def create_app(workspace=None, frontend=None, max_parallel=1, origins=()):
     @app.get('/api/materials')
     def materials():
         return schema.materials()
+
+    @app.get('/api/materials/{name}')
+    def material_detail(name: str):
+        try:
+            return schema.material_info(name)
+        except KeyError:
+            raise HTTPException(404, f"No existe el material {name!r} en la biblioteca.") from None
 
     @app.get('/api/examples')
     def examples():

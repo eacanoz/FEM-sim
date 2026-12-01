@@ -54,6 +54,7 @@ function saveBuilderDraft(state: BuilderState) {
 /** Un borrador guardado solo sirve si sigue teniendo la forma de lo que el servidor describe (la forma, la física y las condiciones existen). */
 function usableBuilderDraft(draft: BuilderState | null, info: BuilderInfo): BuilderState | null {
   if (!draft || !Array.isArray(draft.bcs) || !draft.geometry || !draft.material || !draft.settings || !draft.study) return null
+  if (typeof draft.materialFile !== 'string' || typeof draft.axisymmetric !== 'boolean') return null // un borrador de antes del material de biblioteca
   const knownShape = draft.shape === 'file' || info.shapes.some((s) => s.name === draft.shape)
   const physics = info.physics.find((p) => p.name === draft.physics)
   const knownBcs = physics !== undefined && draft.bcs.every((b) => physics.bc_types.some((t) => t.name === b.type) && b.params)
@@ -176,6 +177,7 @@ export default function App() {
             <Suspense fallback={<p className="muted">Cargando el constructor…</p>}>
               <Builder
                 info={boot.builder}
+                materials={boot.materials}
                 examples={boot.examples.filter((x) => x.case.type === 'model')}
                 state={builderState}
                 onChange={setBuilderState}

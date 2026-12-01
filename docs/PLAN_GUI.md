@@ -22,7 +22,8 @@ Frontend web ──HTTP/SSE──► femsim/server (FastAPI) ──► Source/Ca
 | 2 | Frontend mínimo (React + TypeScript + Vite, `frontend/`): formulario desde el esquema, ejecutar, log en vivo, resultados y barridos | hecha (2026-11-30) |
 | 3 | Visor de campos 2D/3D (VTU → three.js), selector de campo, rango y mapa de color, pasos de tiempo | hecha (2026-11-30) |
 | 4 | Escritorio: `pywebview` (servidor + ventana, empaquetado con PyInstaller); Tauri si hace falta pulir | hecha (2026-11-30) |
-| 5 | Constructor de modelos: geometría y malla (gmsh), físicas y condiciones de contorno | hecha en 2D con calor y flujo (2026-11-30); 3D y más físicas, pendientes |
+| 5 | Constructor de modelos: geometría y malla (gmsh), físicas y condiciones de contorno | hecha en 2D con calor y flujo (2026-11-30) |
+| 6 | Polímeros en el constructor: material de biblioteca con ley de viscosidad, flujo + calor acoplados con calentamiento viscoso, entrada con caudal y geometrías axisimétricas | hecha (2026-11-30); 3D, regiones y más físicas, pendientes |
 
 ## Frontend (fase 2)
 
@@ -42,6 +43,19 @@ npm test                                     # lógica pura: caseModel (formular
 - `components/Results.tsx` y `Chart.tsx`: escalares, tabla y gráfica (ejes y escalas a elegir; log por defecto si la columna abarca más de una década), imágenes y archivos.
 - Borrador del formulario en `localStorage` (opcional: sin almacenamiento arranca vacío).
 - Pendiente de esta fase: probar a mano la importación de un TOML desde el selector de archivos (el endpoint `/parse-toml` está probado).
+
+## Polímeros en el constructor (fase 6)
+
+Lo que hacía falta para que el constructor sirviera al procesado de polímeros (flujo adelgazante, acoplamiento térmico, caudal como variable de control, tubos y capilares). Todo vive en `Source/ModelBuilder.py` y se ejecuta también desde la línea de órdenes.
+
+- **Material de biblioteca.** `[material] file = "..."` aporta densidad, Cp, k y la **ley de viscosidad** (Cross-WLF, Carreau, ley de potencia...); una propiedad escrita en el caso gana a la del archivo; `material.mu` fija la viscosidad y **anula la ley**. Sin archivo, valen las propiedades constantes de la física. El servidor describe un material con `GET /api/materials/{name}` (propiedades, ley, si tiene PVT y cinética) y el constructor muestra su ley y pone sus valores como marcadores.
+- **Física `flow_heat`** (flujo y temperatura a la vez): la viscosidad depende de la velocidad de corte y de la temperatura, el **calentamiento viscoso** es una fuente de calor (se puede quitar) y el calor lo arrastra la velocidad calculada (SUPG). Estacionaria. Cada borde admite condiciones de flujo y de calor a la vez (un mismo borde puede llevar `inlet_flow` y `temperature`). La física `flow` con material de biblioteca es **isoterma** a la temperatura que se indique (`physics.temperature`). Con una ley, se resuelve primero la solución newtoniana (viscosidad en reposo) y luego se activa la ley, como hacen `SlitDie` y `CapillaryRheometer`.
+- **Condición `inlet_flow`:** el **caudal** de una entrada recta con perfil parabólico. El perfil se deduce de la geometría: cero en un extremo que es pared, con el máximo en el extremo que toca una simetría o el eje (media rendija, tubo), y simétrico si los dos extremos son pared; el máximo se escala para que el caudal discreto sea `q` (por unidad de profundidad, o en m³/s en un modelo axisimétrico).
+- **Geometría axisimétrica** (`geometry.axisymmetric = true`, solo `rectangle` o un `.msh` con x ≥ 0): el modelo es el plano meridiano (x = r, y = z); el borde `left` es el eje y necesita `symmetry` (la interfaz la añade sola al activar la casilla). Un rectángulo así es un tubo, un capilar o un barril.
+- **Resultados del flujo:** `flow_in_<borde>`, `flow_out_<borde>`, `p_mean_<borde>`, `pressure_drop` (presión media de la primera entrada menos la de la primera salida), `converged` y `newton_iterations`, más el mínimo, máximo y media de cada campo, incluidos `shear_rate` y `viscosity`; el visor muestra todos.
+- **Cambios generales:** los ajustes de `[physics]` valen `None` si no se escriben y cada física aplica los suyos (`initial` es 20 °C en calor y 230 °C en flujo con calor); `build()` devuelve ahora también el contexto; las mallas de cuadriláteros que gmsh deja mixtas con tamaños gruesos se rehacen por subdivisión (antes el importador las rechazaba).
+- **Verificado** (`Test/test_model_polymers.py`): el flujo con calor del constructor da la misma caída de presión que `SlitDie` (1.2539e6 frente a 1.252e6 Pa, 0.15 %; T máx. 231.21 frente a 231.19 °C); el límite newtoniano de la ley a caudal bajo (3 μ0 q L / H³); un tubo axisimétrico con Hagen–Poiseuille (caída de presión y caudal al 2 %, velocidad en el eje el doble de la media); un canal entre paredes con el perfil simétrico y 12 μ q L / H³; el material y sus prioridades; las comprobaciones con mensajes que nombran la clave; y los ejemplos `dado_fundido.toml` y `capilar_axisimetrico.toml`. El autotest del escritorio (`--selftest`) incluye un fundido con material de biblioteca.
+- **Límites:** la malla manda: con `mesh_size` 4e-4 en una rendija de 1 mm la caída de presión se desvía un 8 % de la de malla fina (1 % con 2e-4, 0.15 % con 1.2e-4): hay que refinar a través del hueco. Sigue siendo 2D, un material por modelo, sin PVT ni cristalización (compresibilidad, empaquetado, enfriamiento: son casos propios como `injection`), sin viscoelasticidad, y los bordes de las formas se nombran por su posición.
 
 ## Constructor de modelos (fase 5)
 

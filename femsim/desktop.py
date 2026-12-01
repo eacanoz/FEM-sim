@@ -97,13 +97,20 @@ SELFTEST_CASES = [
     # a model: gmsh meshes the shape, the solver gets the boundary conditions (what the model builder needs the package to carry)
     {'type': 'model', 'name': 'autoprueba_modelo', 'geometry': {'shape': 'rectangle', 'width': 2.0, 'height': 0.5, 'mesh_size': 0.25},
      'bc': [{'boundary': 'left', 'type': 'temperature', 'value': 100.0}, {'boundary': 'right', 'type': 'temperature', 'value': 20.0}]},
+    # a melt: a library material (its data and viscosity law), flow and heat coupled, the inlet with a flow rate
+    {'type': 'model', 'name': 'autoprueba_polimero',
+     'geometry': {'shape': 'rectangle', 'width': 20.0e-3, 'height': 1.0e-3, 'mesh_size': 4.0e-4, 'elements': 'quadrilaterals'},
+     'material': {'file': 'POLYFORT_FPP30GFC_K1079'}, 'physics': {'kind': 'flow_heat', 'initial': 230.0},
+     'bc': [{'boundary': 'left', 'type': 'inlet_flow', 'q': 1.0e-4}, {'boundary': 'left', 'type': 'temperature', 'value': 230.0},
+            {'boundary': 'bottom', 'type': 'symmetry'}, {'boundary': 'top', 'type': 'no_slip'},
+            {'boundary': 'top', 'type': 'temperature', 'value': 230.0}, {'boundary': 'right', 'type': 'outlet', 'p': 0.0}]},
 ]
 
 
 def selftest(server, timeout=300.0):
 
     """End to end, as the packaged application has to be able to do: the preview of a mesh (gmsh in its own process), a small slit die case
-    and a small model through the API (own process, JAX, the linear solver). Returns (ok, lines)."""
+    a small model and a small melt flow with a library material through the API (own process, JAX, the linear solver). Returns (ok, lines)."""
 
     import json
     from urllib.request import Request, urlopen
@@ -137,7 +144,10 @@ def selftest(server, timeout=300.0):
             return False, lines
 
         results = detail['records'][0]['results']
-        if case['type'] == 'model':
+        if case['name'] == 'autoprueba_polimero':
+            lines.append(f"caida de presion {results['pressure_drop']:.6g} Pa, T_max {results['T_max']:.4f} C, convergido: {results['converged']}")
+            ok = ok and bool(results['converged']) and 1.0e6 < results['pressure_drop'] < 1.6e6 and results['T_max'] > 230.5
+        elif case['type'] == 'model':
             lines.append(f"T entre {results['T_min']:.6g} y {results['T_max']:.6g}")
             ok = ok and abs(results['T_min'] - 20.0) < 1e-6 and abs(results['T_max'] - 100.0) < 1e-6
         else:

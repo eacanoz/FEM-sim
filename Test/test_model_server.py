@@ -70,17 +70,42 @@ def test_description_of_the_builder_and_the_type():
         builder = client.get('/api/model-builder').json()
         assert [s['name'] for s in builder['shapes']] == ['rectangle', 'rectangle_with_hole', 'annulus', 'disk']
         assert builder['geometry_defaults']['shape'] == 'rectangle' and builder['geometry_defaults']['mesh_size'] > 0
-        assert {p['name'] for p in builder['physics']} == {'heat', 'flow'}
+        assert {p['name'] for p in builder['physics']} == {'heat', 'flow', 'flow_heat'}
         assert os.path.isdir(os.path.join(tmp, '_uploads')) and client.get('/api/runs').json() == []       # uploads is not a run
 
 
 def test_every_example_validates_and_the_model_ones_run():
     with tempfile.TemporaryDirectory() as tmp, TestClient(create_app(tmp)) as client:
         examples = {e['id']: e['case'] for e in client.get('/api/examples').json()}
-        assert {'placa_con_orificio', 'canal_flujo', 'llenado_placa'} <= set(examples)
+        assert {'placa_con_orificio', 'canal_flujo', 'dado_fundido', 'capilar_axisimetrico', 'llenado_placa'} <= set(examples)
         for name, case in examples.items():
             assert client.post('/api/validate', json={'case': case}).status_code == 200, name
         assert examples['placa_con_orificio']['type'] == 'model' and len(examples['placa_con_orificio']['bc']) == 3
+
+
+def test_library_materials_and_a_polymer_model():
+    with tempfile.TemporaryDirectory() as tmp, TestClient(create_app(tmp)) as client:
+        info = client.get('/api/materials/POLYFORT_FPP30GFC_K1079')
+        assert info.status_code == 200
+        body = info.json()
+        assert body['properties'] == {'rho': 970.0, 'Cp': 2000.0, 'k': 0.22} and body['viscosity']['model'] == 'CrossWLF'
+        assert body['pvt'] is True and body['kinetics'] is False and body['id'] == 'POLYFORT_FPP30GFC_K1079' and body['source']
+        assert client.get('/api/materials/no_existe').status_code == 404
+        assert client.get('/api/materials/..%5Cx').status_code in (404, 422)
+
+        # a model with a library material, the inlet flow and the axisymmetric option, validated and run through the API
+        pipe = {'type': 'model', 'name': 'tubo', 'geometry': {'shape': 'rectangle', 'width': 0.5, 'height': 3.0, 'mesh_size': 0.06, 'axisymmetric': True},
+                'material': {'mu': 2.0}, 'physics': {'kind': 'flow'},
+                'bc': [{'boundary': 'left', 'type': 'symmetry'}, {'boundary': 'bottom', 'type': 'inlet_flow', 'q': 0.1},
+                       {'boundary': 'top', 'type': 'outlet'}, {'boundary': 'right', 'type': 'no_slip'}]}
+        assert client.post('/api/validate', json={'case': pipe}).status_code == 200
+        wrong = client.post('/api/validate', json={'case': {**pipe, 'bc': pipe['bc'][1:]}})
+        assert wrong.status_code == 422 and 'symmetry' in wrong.json()['detail']
+        done = wait(client, client.post('/api/runs', json={'case': pipe}).json()['id'])
+        assert done['status'] == 'done', done['error']
+        results = done['records'][0]['results']
+        assert abs(results['pressure_drop'] / (8 * 2.0 * 3.0 * 0.1 / (3.141592653589793 * 0.5 ** 4)) - 1.0) < 0.03
+        assert 'converged' not in results and 'flow_in_bottom' in results and results['material'] == 'modelo'
 
 
 def test_preview_of_a_mesh_with_its_boundaries():
@@ -196,7 +221,8 @@ def test_a_model_on_an_uploaded_mesh_runs():
 
 
 if __name__ == "__main__":
-    tests = [test_description_of_the_builder_and_the_type, test_every_example_validates_and_the_model_ones_run, test_preview_of_a_mesh_with_its_boundaries, test_uploaded_meshes,
+    tests = [test_description_of_the_builder_and_the_type, test_every_example_validates_and_the_model_ones_run, test_library_materials_and_a_polymer_model,
+             test_preview_of_a_mesh_with_its_boundaries, test_uploaded_meshes,
              test_a_model_case_through_the_api, test_a_model_on_an_uploaded_mesh_runs]
     failed = 0
     for t in tests:

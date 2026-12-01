@@ -73,6 +73,21 @@ def materials():
     return material.library()
 
 
+def material_info(name):
+
+    """What the interface shows of a material of the library: its properties, its viscosity law (the section of the file) and whether it
+    has PVT and crystallization data. Raises KeyError if the library has no such material."""
+
+    from Source.Material import material
+
+    if name not in material.library():
+        raise KeyError(name)
+
+    spec = material.from_file(name).to_dict()
+    return {'id': name, 'name': spec.get('name', name), 'source': spec.get('source'), 'properties': spec.get('properties', {}),
+            'viscosity': spec.get('viscosity'), 'pvt': 'pvt' in spec, 'kinetics': 'kinetics' in spec}
+
+
 def examples(folder=None):
 
     """Case files shipped with the project (examples/casos/*.toml) as {'id', 'case'} with the case as a dictionary."""

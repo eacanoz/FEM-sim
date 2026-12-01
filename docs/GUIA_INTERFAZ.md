@@ -61,13 +61,26 @@ Se usa el dado de rendija: es rápido (unos segundos por punto) y sirve para ver
 
 **Para experimentar:** en la ejecución, pulse **Editar copia**. Vuelve al constructor con el mismo modelo y se puede cambiar, por ejemplo, el coeficiente de convección, el radio del orificio, o pasar a estudio transitorio. Un caso propio desde cero es igual: se elige una forma, la física, se ponen condiciones haciendo clic en los bordes y se calcula.
 
+## 4 bis. Tercer caso: un fundido de polímero (flujo y calor acoplados)
+
+Para ver el material de biblioteca, el caudal de entrada y el calentamiento viscoso:
+
+1. En **Constructor de modelos**, **«Cargar ejemplo…»** → `dado_fundido`. Es la mitad de una rendija de 20 mm × 1 mm: `bottom` es el plano de simetría, `top` la pared, `left` la entrada y `right` la salida.
+2. **2 · Física y material:** la física es «Flujo con calor (fundido)» y el material `POLYFORT_FPP30GFC_K1079`. Debajo se ve su ley de viscosidad (Cross-WLF). Los campos vacíos usan los valores del material; si se escribe `μ`, la ley deja de usarse.
+3. **3 · Condiciones de contorno:** en `left` hay dos filas: **«Entrada con caudal»** (q = 1e-4 m²/s: el perfil parabólico se pone solo) y **«Temperatura fija»** (230 °C). Un borde puede llevar condiciones de flujo y de calor a la vez.
+4. **Calcular.** Tarda unos segundos. En el visor, **`T`** muestra el calentamiento por fricción cerca de la pared (de 230 a unos 231 °C), **`viscosity`** el adelgazamiento (de unos 150 a casi 3000 Pa·s) y **`shear_rate`** la velocidad de corte. En **Resultados** están la caída de presión (`pressure_drop`) y los caudales de entrada y de salida.
+
+Para un tubo de revolución, cargue `capilar_axisimetrico`: tiene marcada la casilla **«Axisimétrico»** (x = r, y = z; el borde `left` es el eje, con simetría) y la entrada con un caudal en m³/s.
+
+**Ojo con la malla:** la caída de presión depende del tamaño de malla a través del hueco. Con `mesh_size` 2e-4 en esta rendija la diferencia con una malla fina es de un 1 %; con 4e-4, de un 8 %. Refine hasta que el resultado deje de cambiar.
+
 ## 5. Cosas útiles
 
 - **Importar/Exportar TOML:** en el constructor y en «Nuevo caso». El archivo exportado se ejecuta también desde la consola (`python -m femsim archivo.toml`).
 - **Dónde quedan los resultados:** en `~/.femsim/runs/<id>/` (o en la carpeta que indique `FEMSIM_WORKSPACE`). Desde la ejecución se abre cada archivo con los enlaces de **Archivos**.
 - **Borrar:** el botón **Borrar** de una ejecución terminada elimina la ejecución y sus archivos, y no se puede deshacer.
 - **Mallas propias:** en el constructor, forma «Archivo de malla (.msh)» → «Subir .msh…». Debe ser una malla 2D de gmsh con **grupos físicos de líneas**: cada grupo es un borde con nombre.
-- **Flujo de un fluido:** en el constructor, «Física y material» → «Flujo de un fluido». El ejemplo `canal_flujo` pone velocidad en la entrada, presión en la salida y paredes sin deslizamiento.
+- **Flujo de un fluido:** en el constructor, «Física y material» → «Flujo de un fluido». El ejemplo `canal_flujo` pone velocidad en la entrada, presión en la salida y paredes sin deslizamiento. Con un material de biblioteca la viscosidad es su ley, a la temperatura que se indique (flujo isotermo); para que la temperatura intervenga, use «Flujo con calor».
 
 ## 6. Si algo no va
 
