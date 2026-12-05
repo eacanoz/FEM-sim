@@ -31,6 +31,7 @@ SUITES = [
     "Test/test_mesh_quality.py",
     "Test/test_free_surface_limits.py",
     "Test/test_hele_shaw_limits.py",
+    "Test/test_flat_die.py",
     "Test/test_mold_filling_limits.py",
     "Test/test_convection_supg.py",
     "Test/test_triangles_gmsh.py",

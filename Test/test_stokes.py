@@ -293,9 +293,7 @@ def test_errors():
 
     for call, text in ((lambda: model.physics.setStabilization('GLS'), 'PSPG'),
                        (lambda: model.physics.setVelocity((1.0, 0.0)), 'incognita'),
-                       (lambda: model.physics.addBC_Velocity(0, (1.0,)), 'componentes'),
-                       (lambda: model.physics.addBC_SymmetryEdges([(0, 4)]), 'alineadas'),
-                       (lambda: model.physics.addBC_SymmetryEdges(edges(mesh, None)), 'horizontales')):
+                       (lambda: model.physics.addBC_Velocity(0, (1.0,)), 'componentes')):    # oblique walls: test_oblique_walls.py
         try:
             call()
         except (ValueError, AttributeError) as error:

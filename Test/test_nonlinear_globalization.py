@@ -241,11 +241,40 @@ def test_field_scaling_makes_newton_converge_from_a_uniform_state():
         assert abs(centreline - 20.1) < 0.03 * 20.1
 
 
+def test_cfl_limit_and_tolerance_of_the_pseudo_transient_march():
+
+    """cflMax bounds the CFL (also the first one) without changing the solution; nonlinearTol stops the march earlier."""
+
+    free, _ = cavity(100.0, 24, globalization='pseudo-transient')
+    limited, _ = cavity(100.0, 24, globalization='pseudo-transient', cflMax=5.0)
+    loose, _ = cavity(100.0, 24, globalization='pseudo-transient', cflMax=5.0, nonlinearTol=1e-4)
+
+    for model in (free, limited, loose):
+        assert model.nonlinear_converged
+
+    assert max(row['cfl'] for row in limited.convergence) <= 5.0
+    assert max(row['cfl'] for row in free.convergence) > 5.0
+    assert np.max(np.abs(limited.sol['u'] - free.sol['u'])) < 1e-7
+    assert free.newton_iterations < limited.newton_iterations
+    assert loose.newton_iterations < limited.newton_iterations
+    assert loose.convergence[-1]['relative_residual'] <= 1e-4
+    print(f"   iterations: free {free.newton_iterations}, CFL <= 5 {limited.newton_iterations}, tolerance 1e-4 {loose.newton_iterations}")
+
+    for options in ({'cflMax': 0.0}, {'nonlinearTol': 0.0}):
+        try:
+            free.solverConfiguration(**options)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError(f"{options} must fail")
+
+
 if __name__ == "__main__":
 
     tests = [test_field_scales_and_relaxation_weights, test_all_strategies_reach_the_same_solution,
              test_cavity_at_high_reynolds_from_rest, test_bingham_without_a_newtonian_start,
-             test_cold_melt_with_cross_wlf, test_field_scaling_makes_newton_converge_from_a_uniform_state]
+             test_cold_melt_with_cross_wlf, test_field_scaling_makes_newton_converge_from_a_uniform_state,
+             test_cfl_limit_and_tolerance_of_the_pseudo_transient_march]
     failed = 0
     for t in tests:
         try:

@@ -1,0 +1,7 @@
+{
+  "name": "PP homopolimero MFR 8 (representativo)",
+  "source": "NO es un grado comercial: material de trabajo para estudios de extrusion. Viscosidad: ley de Cross a 190 °C (eta0 = 4646 Pa s, lambda = 0.15 s, n = 0.31) ajustada a datos de PP digitalizados de la nota NETZSCH AN 297 en github.com/GabbyGasi/Polymer-melt-rheology (grado sin identificar, error tipico 7 %), con desplazamiento de Arrhenius de 42 kJ/mol (la energia de activacion que ese repositorio da para otra muestra entre 190 y 210 °C). Comprobacion: la ley da MFR ~ 8 g/10 min (230 °C, 2.16 kg, sin perdida de entrada). rho, Cp y k son valores tipicos de PP fundido, no medidas. Para diseno, sustituir por la reometria capilar del grado real (Source/Physics/Fitting.py).",
+  "properties": {"rho": 740.0, "Cp": 2800.0, "k": 0.18},
+  "viscosity": {"model": "Arrhenius", "E_R": 5051.5, "T_ref": 190.0,
+                "law": {"model": "Cross", "mu0": 4646.0, "tau_star": 30973.0, "n": 0.31}}
+}

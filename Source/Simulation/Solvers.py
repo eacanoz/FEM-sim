@@ -813,9 +813,10 @@ class modelSolver():
 
         sim_logger.info("------- Starting pseudo-transient nonlinear solver -------")
 
-        rtol, atol, max_iterations = 1e-10, 1e-10, self.solverOptions.get('Nonlinear Max Iterations') or 500
-        cfl = float(self.solverOptions.get('CFL0', 10.0))
-        cfl_min, cfl_max, cfl_growth, max_rise = 1e-6, 1e14, 4.0, 4.0
+        rtol, atol, max_iterations = self.solverOptions.get('Nonlinear Tolerance', 1e-10), 1e-10, self.solverOptions.get('Nonlinear Max Iterations') or 500
+        cfl_min, cfl_max, cfl_growth, max_rise = 1e-6, float(self.solverOptions.get('CFL Max', 1e14)), 4.0, 4.0
+        cfl0 = min(float(self.solverOptions.get('CFL0', 10.0)), cfl_max)
+        cfl = cfl0
 
         system = self.model._system()
         x = self.x0.copy()
@@ -857,7 +858,7 @@ class modelSolver():
                     flow_started = True
                     x_start = self._flow_start(system, x)
                     if x_start is not x:
-                        x, cfl = x_start, float(self.solverOptions.get('CFL0', 10.0))
+                        x, cfl = x_start, cfl0
                         self.updateSolution(x)
                         J, R = self.model.assembleGlobalSystemNonLinear(self.solverOptions)
                         J, R = system.hold_clipped(J, R, x)

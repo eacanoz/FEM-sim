@@ -240,7 +240,7 @@ class Model(object):
     def solverConfiguration(self, Study=StudyType.steady_state, Type=None, Method=SolverType.direct, Solver = DirectSolvers.PARDISO, 
                             timeDisc = 1, timeStep=0.05, totalTime = 3, prec = Preconditioners.iLU, tol = 1e-10, maxiter = None,
                             timeScheme='theta', globalization='newton', cfl0=10.0, relaxation=None, reuseTangent=True, adaptiveTol=None,
-                            adaptiveMaxStep=None, nonlinearMaxIter=None):
+                            adaptiveMaxStep=None, nonlinearMaxIter=None, nonlinearTol=1e-10, cflMax=1e14):
 
         """Configures the solver for the model based on the provided options.
 
@@ -264,7 +264,9 @@ class Model(object):
         Steady nonlinear studies: globalization 'newton' (line search) or 'pseudo-transient' (local pseudo-time step with
         a CFL that starts at cfl0 and grows as the residual falls, for hard problems or poor initial guesses; it reaches
         the same steady solution). relaxation = {field: factor} takes only that fraction of the update of a field.
-        nonlinearMaxIter: limit of the pseudo-transient march (default 500)."""
+        nonlinearMaxIter: limit of the pseudo-transient march (default 500). nonlinearTol: residual, relative to the first one, at
+        which the march stops (default 1e-10). cflMax: upper limit of its CFL (default 1e14, practically none); a moderate one (30)
+        damps the limit cycle of a march whose residual stalls while the CFL grows (k-omega SST with a boundary-layer mesh)."""
 
         Study = _as_enum(StudyType, Study, {'steady': 'steady_state', 'steady-state': 'steady_state', 'stationary': 'steady_state'})
         Type = None if Type is None else _as_enum(ProblemType, Type)
@@ -280,6 +282,9 @@ class Model(object):
 
         if globalization not in ('newton', 'pseudo-transient'):
             raise ValueError(f"Globalizacion desconocida: {globalization!r} (use 'newton' o 'pseudo-transient').")
+
+        if not (nonlinearTol > 0 and cflMax > 0):
+            raise ValueError("nonlinearTol y cflMax deben ser positivos.")
 
         self.solverOptions = {
             'Study': Study,
@@ -299,7 +304,9 @@ class Model(object):
             'Reuse Tangent': reuseTangent,
             'Adaptive Tolerance': adaptiveTol,
             'Adaptive Max Step': adaptiveMaxStep,
-            'Nonlinear Max Iterations': nonlinearMaxIter
+            'Nonlinear Max Iterations': nonlinearMaxIter,
+            'Nonlinear Tolerance': nonlinearTol,
+            'CFL Max': cflMax
         }
 
 
