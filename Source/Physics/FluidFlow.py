@@ -95,6 +95,9 @@ class ff(physics):
         self.surface_tension = []                    # (edges, gamma) of the free surfaces with surface tension (addBC_FreeSurfaceEdges)
         self.surface_tension_dt = None               # time step of the semi-implicit surface tension (MovingFreeSurface sets it): None, explicit
         self.contact_lines = []                      # (nodes, gamma, angle, tangent): contact lines of a free surface with a wall (addBC_ContactLine)
+        self.moving_bodies = []                      # rigid parts superposed on the mesh (addMovingBody: screws, rotors, impellers)
+        self.moving_time = 0.0                       # time of the parts in a steady solve; start of their motion in a transient one
+        self.pspg_bodies = True                      # the parts in the residual and tau of PSPG (ImmersedPSPGTerm)
 
         # A quadratic mesh means Taylor-Hood: inf-sup stable, so without PSPG or the stress it needs
         self.taylor_hood = bool(ELEMENTS[element_type_of(model.mesh)].linear_subspace)
@@ -195,6 +198,15 @@ class ff(physics):
         self.density_law = law
         self.density_options = {'temperature': temperature if T is None else None, 'ambient': float(ambient), 'T': T,
                                 'heating': bool(compression_heating)}
+
+    def addMovingBody(self, body):
+
+        """A rigid part that moves through the fixed mesh (Source/Physics/MovingBody.py: MovingBody with a shape of Shapes.py and a
+        RigidMotion): the flow is forced to its rigid velocity inside it by a penalty. Steady solves place it at self.moving_time; transient ones
+        move it with the time of the step, from self.moving_time. Returns the body."""
+
+        self.moving_bodies.append(body)
+        return body
 
     def setBodyForce(self, f):
 
@@ -349,6 +361,18 @@ class ff(physics):
 
         if self.density_law is not None:
             system.add_term(CompressibleTerm(system, self))
+
+        if self.moving_bodies:
+            from Source.Physics.MovingBody import ImmersedBodyTerm, ImmersedPSPGTerm
+            terms = [ImmersedBodyTerm(system, self, body) for body in self.moving_bodies]
+            for term in terms:
+                system.add_term(term)
+            if self.pspg_bodies:
+                flow_term = next((t for t in system._terms if isinstance(t, FlowTerm)), None)
+                if flow_term is not None:
+                    flow_term.bodies = terms
+                elif self.Stab == 'PSPG':
+                    system.add_term(ImmersedPSPGTerm(system, self, terms))
 
         reference = self.pressure_reference
         if reference is None and self.density_law is None and not self._pressure_level_set(model):
@@ -1077,7 +1101,9 @@ class FlowTerm:
     practice); 'picard' also leaves out the derivative of the convecting velocity and of the SUPG weight.
 
     compiled: the residual comes from the compiled kernel of FlowKernel.py (the same expressions with jax.numpy) and the
-    tangent from its automatic derivative; False keeps the numpy path below, their reference.
+    tangent from its automatic derivative; False keeps the numpy path below, their reference. With parts that move through the
+    mesh (bodies, MovingBody.py) the numpy path is used: their penalty sigma (u - u_s) enters R_M and their reaction sigma enters
+    tau, tau_b = 1 / sqrt(tau^-2 + sigma^2).
     """
 
     compiled = True
@@ -1105,6 +1131,7 @@ class FlowTerm:
         if flow.viscosity_law is not None:
             self.law = _pointwise_viscosity(flow.viscosity_law, len(self.fields))
         self._compiled = None
+        self.bodies = []             # ImmersedBodyTerm of the parts: their penalty in R_M and their reaction in tau (MovingBody.py)
 
         layout = system.layout
         self.V = None
@@ -1179,7 +1206,7 @@ class FlowTerm:
 
     def contribution(self, x, tangent=True):
 
-        if self.compiled:
+        if self.compiled and not self.bodies:
             # Compiled residual, and its automatic derivative as the tangent (Source/Physics/FlowKernel.py)
             if self._compiled is None:
                 from Source.Physics.FlowKernel import CompiledFlowResidual
@@ -1214,6 +1241,9 @@ class FlowTerm:
         # tau without the time step (Bochev, Gunzburger & Shadid 2004): a dt-dependent tau shifts the discrete
         # steady state, spoils the temporal convergence at a fixed mesh and weakens PSPG for small steps
         tau = ops.pspg_tau(disc, mu_tau, self.rho, speed=speed, scale=self.tau_scale)
+        if self.bodies:                                                           # parts: the reaction sigma = sum kappa chi
+            reaction, body_force = self._penalty()
+            tau = 1.0 / np.sqrt(tau ** -2 + reaction ** 2)
 
         ru = layout.element_dofs(disc.conn, 'u')
         rp = layout.element_dofs(disc.conn, 'p')
@@ -1300,6 +1330,12 @@ class FlowTerm:
                 if self.newton:
                     dconv = dconv + np.einsum('eg,gj,egac->egajc', rho, N, G)      # rho N_j du_a/dx_c
 
+        dpen = None
+        if self.bodies:                                                           # penalty of the parts: sigma (u - u_s)
+            RM_space = RM_space + reaction[..., None] * u - body_force
+            if tangent:
+                dpen = np.einsum('eg,ac,gj->egajc', reaction, eye, N)
+
         # The stabilization uses the time-discrete momentum residual of the step, evaluated once:
         #   R_M = rho (u - u_n)/dt-like x' + grad p + theta RM_space(x) + (1 - theta) RM_space(x_n)
         # c = (c_time, c_grad_p, c_new, c_old) weighs its parts: in the algebraic PSPG rows it enters whole; in the
@@ -1324,6 +1360,8 @@ class FlowTerm:
 
         def local_derivative(c):
             d = None if dconv is None else c[2] * dconv
+            if dpen is not None:
+                d = c[2] * dpen if d is None else d + c[2] * dpen
             if c[0]:
                 d_t = c[0] * np.einsum('eg,ac,gj->egajc', time['alpha'] * rho, eye, N)
                 d = d_t if d is None else d + d_t
@@ -1469,9 +1507,26 @@ class FlowTerm:
             return cached[1]
 
         value = self._space_residual(x_old)
+        if self.bodies:                                                           # the parts where they were at the old level
+            reaction, force = self._penalty(time['dt'])
+            u_old = np.matmul(self.system.disc.N, np.asarray(self.system.layout.split(x_old)['u'], dtype=float)[self.system.disc.conn])
+            value = value + reaction[..., None] * u_old - force
         self._old_cache = (x_old, value)
 
         return value
+
+    def _penalty(self, back=None):
+
+        """sigma = sum kappa chi (nel, ngp) and sum kappa chi u_s (nel, ngp, dim) of the parts at their current time, or `back` earlier."""
+
+        if back is None:
+            return sum(b.c for b in self.bodies), sum(b.c[..., None] * b.us for b in self.bodies)
+        x = self.system.disc.x_gp
+        sigma, force = 0.0, 0.0
+        for b in self.bodies:
+            c = b.kappa * b.body.fraction(x, b.t - back)
+            sigma, force = sigma + c, force + c[..., None] * b.body.motion.velocity_field(x, b.t - back)
+        return sigma, force
 
     def _space_residual(self, x):
 

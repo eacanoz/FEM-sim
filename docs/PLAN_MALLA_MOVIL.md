@@ -2,6 +2,8 @@
 
 Objetivo: un movimiento de malla común a la superficie libre y a los módulos que vengan (llenado con frente libre, interacción fluido–estructura).
 
+Las piezas que dan vueltas completas (tornillos, rotores, rodetes) no mueven la malla: van en `docs/PLAN_DOMINIOS_MOVILES.md` (cuerpos superpuestos a una malla fija).
+
 | Fase | Contenido | Estado |
 |---|---|---|
 | 1. Núcleo `MeshMotion` | propagación laplaciana y pseudo-sólida desde la frontera, componentes fijadas y deslizantes, incrementos, factorización guardada; `FreeSurface` y `FreeSurface3D` la usan con `motion=` | **hecha** (`docs/fisicas/malla_movil.md`) |

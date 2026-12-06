@@ -104,6 +104,36 @@ class ht(physics):
         self.conductivity_law = None  # k(T), see setConductivityLaw
         self.conductivity_inputs = ('T',)
 
+        self.solid_bodies = []  # parts of solid that move through the mesh (addSolidBody: screws, rotors)
+        self.moving_time = 0.0  # time of those parts when the model has no flow (with a flow, flow.moving_time rules)
+        self.period_average = None  # means over a period of turning parts (setPeriodAverage)
+
+    def setPeriodAverage(self, average):
+
+        """Heat of parts that turn, from the means over one period (MovingBody.PeriodAverage of a quasi-steady sweep): the convection is the
+        mean flux of heat capacity, rhoCp_f <u> + (rhoCp_s - rhoCp_f) <chi u_s> of each SolidBody, made free of divergence (PeriodAverage.heat_flux),
+        the mean dissipation is a source, and each SolidBody enters with the fraction of time each point is inside it. For a model of heat alone (psc=ht) on the mesh of the sweep; steady (the periodic state) or transient (the
+        warming over many periods). Pass None to go back."""
+
+        self.period_average = average
+        if average is not None:
+            self.setVelocity(average.velocity)
+        else:
+            self.Convection = False
+
+    def addSolidBody(self, body, k, rho_cp, temperature=None, core=None, penalty=100.0):
+
+        """A rigid part that moves through the mesh (Source/Physics/MovingBody.py: MovingBody) as a solid in the heat equation: inside it the
+        conductivity is k [W/(m K)] and the heat capacity rho_cp [J/(m3 K)], and its heat turns with it. With a flow in the model add the
+        same body to the flow (flow.addMovingBody). temperature: the part (or its `core`, a Shape in the placement at t = 0) is held at that
+        temperature, a number or a function of the time (a tempered screw); None: it only conducts and stores heat. Returns the SolidBody
+        (for MovingBody.body_temperature)."""
+
+        from Source.Physics.MovingBody import SolidBody
+        solid = SolidBody(body, k, rho_cp, temperature=temperature, core=core, penalty=penalty)
+        self.solid_bodies.append(solid)
+        return solid
+
     def setSource(self, value):
 
         """Volumetric heat source [W/m3]: a number or a function of the coordinates."""
@@ -148,6 +178,10 @@ class ht(physics):
         """
 
         rows = layout.element_dofs(disc.conn, 'T')
+        source = self.F_const
+        if self.period_average is not None:
+            self.period_average.check(disc)
+            source = ops.at_gauss(disc, self.F_const) + self.period_average.dissipation
 
         if self.conductivity_law is None:
             system.add_matrix(layout.scatter_matrix(ops.diffusion(disc, self.K_const), rows, rows))
@@ -160,13 +194,30 @@ class ht(physics):
                              lambda fn=fn, n_in=len(inputs): PointwiseLaw(lambda u: fn(*[u[i] for i in range(n_in)])))
             system.add_diffusion_law(law, 'T', inputs)
 
-        if self.heat_capacity_law is None:
-            self.add_convection(system, layout, disc, 'T', k=self.K_const if self.conductivity_law is None else None, f=self.F_const)
+        if self.heat_capacity_law is None and self.period_average is not None:
+            # the mean flux of heat capacity, solids included, free of divergence in the space of T: it conserves the heat exactly
+            if not np.all(np.asarray(self.C_const) > 0):
+                raise ValueError("Las medias del periodo necesitan rho Cp > 0 en el fluido.")
+            flux = self.period_average.heat_flux(disc, self.C_const, self.solid_bodies)
+            saved = self.vel
+            self.vel = flux / ops.at_gauss(disc, self.C_const)[..., None]
+            try:
+                self.add_convection(system, layout, disc, 'T', k=self.K_const if self.conductivity_law is None else None, f=source)
+            finally:
+                self.vel = saved
+        elif self.heat_capacity_law is None:
+            self.add_convection(system, layout, disc, 'T', k=self.K_const if self.conductivity_law is None else None, f=source)
         else:
             self._add_heat_capacity(system, disc)
 
-        system.add_vector(layout.scatter_vector(ops.source(disc, self.F_const), rows))
+        system.add_vector(layout.scatter_vector(ops.source(disc, source), rows))
         system.add_mass(layout.scatter_matrix(ops.mass(disc, self.M_const), rows, rows))
+
+        if self.solid_bodies:
+            from Source.Physics.MovingBody import ImmersedHeatTerm, _moving_time
+            start = _moving_time(model)
+            for solid in self.solid_bodies:
+                system.add_term(ImmersedHeatTerm(system, self, solid, start))
 
     def _add_heat_capacity(self, system, disc):
 

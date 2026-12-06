@@ -330,10 +330,12 @@ class System:
         self._timed_dirichlet = []
         self._timed_vectors = []
         self._timed_factors = []
+        # Terms that depend on the time themselves (term.set_time(t)): parts that move through the mesh
+        self._timed_terms = []
 
     @property
     def time_dependent(self):
-        return bool(self._timed_dirichlet or self._timed_vectors)
+        return bool(self._timed_dirichlet or self._timed_vectors or self._timed_terms)
 
     def set_time(self, t):
 
@@ -346,6 +348,9 @@ class System:
             factor = float(f(t))
             self._b = self._b + (factor - self._timed_factors[k]) * vector
             self._timed_factors[k] = factor
+
+        for term in self._timed_terms:
+            term.set_time(t)
 
     def restrict_to_linear_subspace(self, field):
 
@@ -582,6 +587,8 @@ class System:
         physics-specific vectorized term."""
 
         self._terms.append(term)
+        if hasattr(term, 'set_time'):
+            self._timed_terms.append(term)
 
     def add_facet_law(self, law, facets, inputs, outputs, sign=1.0):
         self._terms.append(FacetLawTerm(self, law, facets, list(inputs), list(outputs), sign))
