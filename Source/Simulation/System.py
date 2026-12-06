@@ -324,7 +324,8 @@ class System:
         self._subspace_rows = None
         self._subspace_relations = None
         self._subspace_keep = None
-        self._subspace_entries = None
+        self._ties = None           # {dof: ([(master, weight)], offset)}: restrict_to_linear_subspace, tie_dofs and tie_periodic
+        self._tie_offset = None
 
         # Boundary conditions multiplied by f(t) in transient studies: (dofs, values at f = 1, f) and (vector at f = 1, f)
         self._timed_dirichlet = []
@@ -373,17 +374,13 @@ class System:
                     relations[int(conn[node])] = [(int(conn[v]), w) for v, w in combination]
             self._subspace_relations = relations
 
-        self._start_restriction()
-        rows, cols, vals = self._subspace_entries
-        dependent = np.array(sorted(self._subspace_relations), dtype=int)
+        dependent = sorted(self._subspace_relations)
 
         for c in range(layout.spec(field).ncomp):
             dofs = layout.dofs(field)[:, c]
-            self._subspace_keep[dofs[dependent]] = 0.0
+            self._add_relations({int(dofs[m]): [(int(dofs[v]), w) for v, w in combination]
+                                 for m, combination in self._subspace_relations.items()}, check=False)
             self.constraint[dofs[dependent]] = True
-            for m, combination in self._subspace_relations.items():
-                for v, w in combination:
-                    rows.append(dofs[v]), cols.append(dofs[m]), vals.append(w)
 
         self._build_restriction()
 
@@ -391,38 +388,131 @@ class System:
 
         if self._subspace_keep is None:
             self._subspace_keep = np.ones(self.layout.ndof)
-            self._subspace_entries = ([], [], [])
+            self._ties = {}
+            self._tie_offset = np.zeros(self.layout.ndof)
+
+    def _add_relations(self, relations, offsets=None, check=True):
+
+        self._start_restriction()
+        for d, combination in relations.items():
+            if check and d in self._ties:
+                raise ValueError(f"El grado de libertad {d} ya esta ligado.")
+            self._ties[d] = (list(combination), 0.0 if offsets is None else float(offsets.get(d, 0.0)))
+            self._subspace_keep[d] = 0.0
+
+    def _resolved(self):
+
+        """The relations written on free dofs only: a master that is tied itself is replaced by its own relation (chains: the pressure of a
+        Taylor-Hood edge node follows its vertices, which follow those of a periodic face)."""
+
+        done, active = {}, set()
+
+        def resolve(d):
+            if d in done:
+                return done[d]
+            if d in active:
+                raise ValueError(f"Relaciones circulares entre grados de libertad (en {d}).")
+            active.add(d)
+            combination, offset = self._ties[d]
+            weights = {}
+            for m, w in combination:
+                if m in self._ties:
+                    sub, sub_offset = resolve(m)
+                    offset += w * sub_offset
+                    for k, v in sub.items():
+                        weights[k] = weights.get(k, 0.0) + w * v
+                else:
+                    weights[m] = weights.get(m, 0.0) + w
+            active.discard(d)
+            done[d] = (weights, offset)
+            return done[d]
+
+        for d in self._ties:
+            resolve(d)
+        return done
 
     def _build_restriction(self):
 
         n = self.layout.ndof
-        rows, cols, vals = self._subspace_entries
+        rows, cols, vals = [], [], []
+        self._tie_offset = np.zeros(n)
+        for d, (weights, offset) in self._resolved().items():
+            self._tie_offset[d] = offset
+            for m, w in weights.items():
+                rows.append(m), cols.append(d), vals.append(w)
         T_t = sp.coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
         self._restriction = (sp.diags(self._subspace_keep) + T_t).tocsr()
         self._subspace_rows = (sp.diags(1.0 - self._subspace_keep) - T_t.T).tocsr()
+        if not np.any(self._tie_offset):
+            self._tie_offset = None
 
-    def tie_dofs(self, relations):
+    def tie_dofs(self, relations, offsets=None):
 
-        """Linear relations between dofs, x_d = sum w x_m for each {d: [(m, w), ...]}: a velocity component that follows the others at a
-        node (u . n = 0 on a wall that is not aligned with the axes). The same elimination as restrict_to_linear_subspace: the row of
-        d becomes the relation and the rows of the masters gather w times the row of d (the test functions follow the constraint).
-        A dof is tied once, and a master must not be tied itself."""
+        """Linear relations between dofs, x_d = sum w x_m (+ offsets[d]) for each {d: [(m, w), ...]}: a velocity component that follows the
+        others at a node (u . n = 0 on a wall that is not aligned with the axes), the two sides of a periodic boundary. The same elimination
+        as restrict_to_linear_subspace: the row of d becomes the relation and the rows of the masters gather w times the row of d (the test
+        functions follow the constraint). A dof is tied once; a master may be tied itself (the chain is resolved down to free dofs)."""
 
-        self._start_restriction()
-        rows, cols, vals = self._subspace_entries
-        tied = set(relations)
-
-        for d, combination in relations.items():
-            if self._subspace_keep[d] == 0.0:
-                raise ValueError(f"El grado de libertad {d} ya esta ligado.")
-            self._subspace_keep[d] = 0.0
+        self._add_relations(relations, offsets)
+        for d in relations:
             self.constraint[d] = True
-            for m, w in combination:
-                if m in tied:
-                    raise ValueError(f"El grado de libertad {m} es maestro y esta ligado a la vez.")
-                rows.append(m), cols.append(d), vals.append(w)
-
         self._build_restriction()
+
+    def tied(self, d):
+        return self._ties is not None and d in self._ties
+
+    def tie_periodic(self, pairs, rotation=None, jumps=None, facets=None):
+
+        """Periodic boundary: every field at the node `slave` equals the field at `master` for each (slave, master) in pairs, the nodes where
+        the boundary meets its periodic image. rotation: the matrix R of the map from the slave side to the master side; vector fields of the
+        dimension of the mesh then follow u_slave = R^T u_master. jumps: {field: d}, field(master) = field(slave) + d (the rise of the pressure
+        over one period). Dofs already tied (Taylor-Hood edge nodes, walls in any direction) are left: their masters carry the condition.
+        A Dirichlet value on the slave side moves to the master (the pressure reference of a closed flow); on both sides, the dof is left.
+
+        A jump of the pressure 'p' also acts on the velocity 'u': the pressure enters the weak form without a derivative, and the elements on
+        the slave side stand for those one period beyond the master side, where it is higher by the jump. Their rows, gathered by the master,
+        get -jump integral N n over the slave facets (`facets`, outward normal n), the traction jump n."""
+
+        layout, dim = self.layout, self.disc.dim
+        jumps = jumps or {}
+        relations, offsets = {}, {}
+        for name in layout.names:
+            dofs = layout.dofs(name)
+            ncomp = dofs.shape[1]
+            rotate = rotation is not None and ncomp > 1
+            if rotate and ncomp != dim:
+                raise ValueError(f"Periodicidad con giro: el campo '{name}' tiene {ncomp} componentes y no es un vector del espacio.")
+            if name in jumps and ncomp != 1:
+                raise ValueError(f"El salto periodico del campo '{name}' solo se admite en campos escalares.")
+            jump = float(jumps.get(name, 0.0))
+            for slave, master in pairs:
+                for a in range(ncomp):
+                    d = int(dofs[slave, a])
+                    if self.tied(d) or d in relations:
+                        continue
+                    if rotate:
+                        combination = [(int(dofs[master, b]), float(rotation[b, a])) for b in range(ncomp) if rotation[b, a] != 0.0]
+                    else:
+                        combination = [(int(dofs[master, a]), 1.0)]
+                    masters = [m for m, _ in combination]
+                    if self.is_dirichlet[d]:
+                        if all(self.is_dirichlet[m] for m in masters):
+                            continue
+                        if len(combination) != 1:
+                            raise ValueError(f"Periodicidad con giro: el nodo {slave} tiene una componente de '{name}' impuesta y su imagen no.")
+                        m = masters[0]
+                        self.set_dirichlet([m], self.dirichlet_value[d] + jump)
+                        self.is_dirichlet[d] = False
+                    relations[d] = combination
+                    if jump:
+                        offsets[d] = -jump
+        if relations:
+            self.tie_dofs(relations, offsets)
+        if jumps.get('p') and 'u' in layout.names:
+            if facets is None:
+                raise ValueError("Salto periodico de la presion: faltan las facetas del lado esclavo.")
+            fs = self.disc.facets(facets)
+            self.add_traction('u', fs, float(jumps['p']) * fs.normals)
 
     def _restrict(self, R, x=None):
 
@@ -739,6 +829,8 @@ class System:
             A, b = self._A, self._b
 
         A, b = self._restrict_matrix(A), self._restrict(b)
+        if self._tie_offset is not None:
+            b = b + self._tie_offset
 
         return self._apply_dirichlet_matrix(A), np.where(self.is_dirichlet, self.dirichlet_value, b)
 
@@ -747,6 +839,8 @@ class System:
         J, R = self._assemble(x)
 
         J, R = self._restrict_matrix(J), self._restrict(R, x)
+        if self._tie_offset is not None:
+            R = R - self._tie_offset
         R = np.where(self.is_dirichlet, x - self.dirichlet_value, R)
 
         return self._apply_dirichlet_matrix(J), R
@@ -761,6 +855,8 @@ class System:
             R = R + term.contribution(x, tangent=False)[0]
 
         R = self._restrict(R, x)
+        if self._tie_offset is not None:
+            R = R - self._tie_offset
 
         return np.where(self.is_dirichlet, x - self.dirichlet_value, R)
 

@@ -94,19 +94,23 @@ frente a 2 s en el doble husillo.
 * **Geometría:** la sección de doble husillo de D1 con 1 mm de holgura entre husillos (`booy_profile(..., clearance=...)`) y la malla
   afinada a 0.3 mm junto al barril y en el engrane, en Taylor-Hood.
 * **Condiciones:** 60 rpm, 1000 Pa·s, barril a 220 °C. El barrido de 12 ángulos y las medias tardan 36 s, y el calor 2 s por caso.
-* **Husillos sin atemperar:** todo el calor (6.9 kW por metro de husillo) sale por el barril. La masa queda en unos 360 °C, porque la
-  sección no se renueva: sin flujo axial es como una cámara cerrada.
-* **Husillos atemperados** con un núcleo de 5 mm a 200 °C: los núcleos se llevan el 88 % del calor. La masa queda entre 205 y 225 °C, con
-  el máximo en las holguras de cresta.
-* **Malla:** la potencia converge en primer orden y despacio. Con 0.30, 0.20 y 0.14 mm en las holguras da 7125, 7824 y 8471 W/m (6
-  ángulos), con una extrapolación de unos 9500. Con la malla por defecto queda un 25 % por debajo.
+* **Husillos sin atemperar:** todo el calor (8.6 kW por metro de husillo, entre 1.9 y 15.8 según el ángulo) sale por el barril. La masa
+  llega a 378 °C, porque la sección no se renueva: sin flujo axial es como una cámara cerrada.
+* **Husillos atemperados** con un núcleo de 5 mm a 200 °C: los núcleos se llevan el 83 % del calor. La masa llega a 230 °C, con el
+  máximo en las holguras de cresta.
+* **Malla:** la potencia converge en primer orden. Con 0.30, 0.20 y 0.14 mm en las holguras da 9024, 9223 y 9358 W/m (6 ángulos). En un
+  ángulo, frente a una malla ajustada a los husillos (17141 W/m), queda un 9.2, 5.5 y 3.8 % por debajo (`Test/test_extruder.py`): con
+  la malla por defecto, el calentamiento es un 9 % bajo.
+* **Corrección (D4, 2026-12-06):** las cifras anteriores (6.9 kW/m, 7125–8471 W/m y unos 9500 extrapolados) tenían C = 100 también en el
+  interior de los husillos, y la masa se filtraba a través de ellos (un tercio de la potencia). Las medidas de la convergencia tampoco
+  eran esas: con aquel código daban 7125, 7327 y 7442 W/m. Ahora el interior lleva `interior_penalty` (`docs/fisicas/dominios_moviles.md`).
 
 Figura: `resultados_vtk/calor_doble_husillo.png`.
 
 ## 5. Limitaciones
 
 * **Precisión en las holguras:** primer orden en h junto a la pieza, como el flujo de D1. Las holguras de 1 mm necesitan malla fina, y aun
-  así la potencia converge despacio. La mejora de precisión de los elementos cortados está en D4.
+  así la potencia queda unos puntos baja (arriba). La fracción de volumen por subceldas se probó en D4 y no se adoptó.
 * **Propiedades del fluido:** la conductividad y la capacidad del fluido deben ser constantes con piezas en la ecuación de calor (sin
   `setConductivityLaw` ni `setHeatCapacityLaw`).
 * **Medias del período:** la pieza debe girar sobre un eje fijo para que `⟨χ u_s⟩` sea libre de divergencia (otra cinemática periódica

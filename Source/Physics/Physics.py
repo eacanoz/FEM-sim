@@ -66,6 +66,8 @@ class physics:
 
         self.add_terms(system, model, disc, layout)
         system.add_boundary_conditions(model.mesh, self.facet_bcs)
+        for periodic in getattr(model, 'periodic', ()):
+            system.tie_periodic(periodic['pairs'], periodic['rotation'], periodic['jumps'], periodic['facets'])
 
         return system
 

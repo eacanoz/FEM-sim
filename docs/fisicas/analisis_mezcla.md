@@ -80,10 +80,10 @@ lineales, la compresión del PSPG dentro de las piezas añadía muchas más; des
 | Tanque con rodete de 2 palas, barrido de 12 ángulos, 600 partículas durante 2 vueltas | ninguna sale, ninguna queda dentro de una pala (0.38 devoluciones por partícula), `ln λ` medio 1.68, `λ_MZ` medio 0.58, índice de entropía 0 → 0.59 |
 
 Ejemplo: `examples/Example_Twin_Screw_Mixing_2D.py`, la sección de doble husillo de `Example_Twin_Screw_2D.py` con 3000 partículas en dos
-colores durante 6 vueltas. El barrido de 24 ángulos tarda unos 17 s y el trazado 49 s. El índice de entropía sube de 0 a 0.885 y `ln λ`
-medio llega a 9.1. `λ_MZ` es casi elongacional en el engrane y de cizalla en las holguras. Ninguna partícula sale, y cada una se devuelve
-6 veces fuera de un husillo en las 6 vueltas (19.5 antes de que la penalización entrara en el PSPG, cuando el flujo P1 se comprimía dentro
-de las piezas).
+colores durante 6 vueltas. El barrido de 24 ángulos tarda unos 28 s y el trazado 48 s. El índice de entropía sube de 0 a 0.9 hacia la
+cuarta vuelta y luego oscila entre 0.88 y 0.91, y `ln λ` medio llega a 11.4. `λ_MZ` es casi elongacional en el engrane y de cizalla en las
+holguras. Ninguna partícula sale, y cada una se devuelve 3.7 veces fuera de un husillo en las 6 vueltas (6 con C = 100 en el interior de
+los husillos, cuando la masa se filtraba por ellos, y 19.5 antes de que la penalización entrara en el PSPG).
 Figura: `resultados_vtk/mezcla_doble_husillo.png`; partículas: `mezcla_doble_husillo.pvd`.
 
 ## 6. Limitaciones

@@ -26,7 +26,7 @@ deslizante quedan para los tanques agitados con fluidos de baja viscosidad.
 | D1. Cuerpos rígidos superpuestos | Formas con función de signo (`Source/Pre_processing/Shapes.py`): círculo, caja, polígono, unión y diferencia, perfil autolimpiante de Booy para doble husillo, rodete de palas, hélice 3D a partir de un perfil 2D. Cinemática rígida (`RigidMotion`: giro y traslación, 2D y 3D). Término de penalización en el flujo (`ff.addMovingBody`); depende del tiempo en estudios transitorios y de `flow.moving_time` en estacionarios. Marcha cuasi-estacionaria (`quasi_steady_sweep`). Fuerza y par sobre cada cuerpo. Validación: Couette entre cilindros (par al 1.2 % con P1, primer orden), autolimpieza del perfil de Booy, giro de un cuerpo equivalente a girar la geometría, marcha transitoria, rotor 3D. Ejemplo `examples/Example_Twin_Screw_2D.py` | **hecha 2026-12-06** (`docs/fisicas/dominios_moviles.md`, `Test/test_moving_body.py`) |
 | D2. Calor con piezas móviles | La pieza como sólido en la ecuación de calor (`ht.addSolidBody`: conductividad y capacidad del acero dentro de χ, convección con su velocidad rígida, temperatura fija en la pieza o en un núcleo). Disipación de la penalización como fuente (el calor generado es la potencia del par). Medias del período para piezas que giran (`PeriodAverage`, `ht.setPeriodAverage`), con el flujo medio corregido para conservar el calor. Holgura entre husillos en el perfil de Booy. Validación: cilindro inmerso, Couette con calentamiento viscoso (pieza sin atemperar y atemperada), mancha caliente que gira, tangente, balance exacto con las medias. Ejemplo `examples/Example_Twin_Screw_Heat_2D.py` | **hecha 2026-12-06** (`docs/fisicas/calor_piezas_moviles.md`, `Test/test_moving_heat.py`) |
 | D3. Análisis de mezcla | Trazado de partículas en el campo dependiente del ángulo (RK4, localizador con árbol k-d, interpolación periódica en el tiempo, partículas devueltas fuera de las piezas), distribución de tiempos de residencia con pesos de caudal, deformación acumulada, tipo de flujo λ (Manas-Zloczower), estiramiento de líneas materiales y su eficiencia, índice de entropía, intensidad y escala de segregación. Exportación para ParaView. Validación: flujos lineales exactos, campo periódico, RTD de Poiseuille frente a la exacta, tanque con rodete. Ejemplo `examples/Example_Twin_Screw_Mixing_2D.py` | **hecha 2026-12-06** (`Source/Post_processing/Mixing.py`, `docs/fisicas/analisis_mezcla.md`, `Test/test_mixing.py`) |
-| D4. Extrusora: casos de uso | Canal desarrollado de un solo husillo (barril en movimiento, curva caudal–presión frente a la teoría de Tadmor), sección 2D de doble husillo (caudal de arrastre y presión en la holgura según el ángulo), elemento 3D de transporte y de amasado, con potencia y par frente a referencias publicadas | pendiente |
+| D4. Extrusora: casos de uso | Condiciones periódicas (`model.addPeriodic`: traslación o giro, con salto de presión). Canal desarrollado de un solo husillo en 3D (`ScrewChannel`: barril en movimiento, holgura del filete, newtoniano o ley de viscosidad, caudal, fuga, potencia y par) frente a Tadmor. Holguras de cresta de doble husillo según el ángulo (`crest_gaps`: caudal y Δp frente a la lubricación). Penalización rígida en el interior de las piezas (`interior_penalty`). Ejemplos `examples/Example_Single_Screw_Channel.py` y `examples/Example_Twin_Screw_Gaps_2D.py`. **Queda D4d:** elementos 3D de transporte y de amasado de doble husillo con potencia y par frente a referencias publicadas | **hecha 2026-12-06 salvo D4d** (`docs/fisicas/extrusora.md`, `Test/test_extruder.py`) |
 | D5. Marco rotatorio con inercia (MRF/SRF) | Coriolis y centrífuga en una zona o en todo el dominio, para tanques sin deflectores y como estado inicial de D6. Validación con rotación de sólido rígido y con correlaciones de número de potencia | pendiente |
 | D6. Malla deslizante | Submalla que gira rígida e interfaz no conforme (Nitsche) con la parte fija. Tanques con deflectores en régimen transitorio. Comparación con D1 en el mismo tanque | pendiente |
 | D7. Llenado parcial | Doble husillo parcialmente lleno: el conjunto de nivel de `PLAN_MULTIFASE.md` junto con los cuerpos superpuestos | pendiente |
@@ -42,9 +42,7 @@ deslizante quedan para los tanques agitados con fluidos de baja viscosidad.
 * El sistema publica el tiempo a los términos que lo piden (`System.set_time` llama a `term.set_time`). Así el cuerpo se mueve dentro de
   la marcha transitoria del solver, y también en el nivel antiguo de Crank–Nicolson.
 * La fuerza que el fluido hace sobre el cuerpo es `∫ κ χ (u − u_s) dV`, y el par es `∫ (x − c) × κ χ (u − u_s) dV`.
-* Mejora posible de precisión (con D4): cuadratura refinada en los elementos cortados o fracción de volumen por subceldas, para pasar del
-  primer orden actual. En la sección de doble husillo con 1 mm de holgura, la potencia da 7125, 7824 y 8471 W/m con 0.30, 0.20 y 0.14 mm
-  en las holguras (Taylor-Hood): primer orden, unos 9500 extrapolados.
+* Precisión en los elementos cortados (estudiada en D4): ver las notas de D4.
 * Corregido después de D2 (2026-12-06): sin la penalización en el residuo del PSPG, el flujo P1 se comprimía dentro de las piezas. El
   trabajo `−∫ p div u` era el 40 % de la potencia en la sección de doble husillo y no bajaba con h, y la potencia salía la mitad de la de
   Taylor-Hood. Con la penalización y la reacción en τ baja con h (19 % → 11 %) y la potencia coincide con Taylor-Hood al 7 %. Las partículas
@@ -58,3 +56,21 @@ deslizante quedan para los tanques agitados con fluidos de baja viscosidad.
   segundo) o una marcha transitoria.
 * El flujo medio de capacidad calorífica se proyecta a uno libre de divergencia en el espacio de T. Así el balance de calor es exacto con
   cualquier elemento.
+
+## Notas de diseño de D4
+
+* **Filtración por el interior de las piezas.** Con C = 100 en todo el interior, una pieza es un medio poroso de permeabilidad `h²/C`. En
+  la sección de doble husillo, con 100 bar a través de las crestas y la malla gruesa dentro de los husillos, la masa los atravesaba y se
+  perdía un tercio de la potencia, sin bajar al afinar las holguras. Los elementos con todos sus nodos a más de un elemento dentro
+  (`φ < −h`) llevan ahora `interior_penalty = 1e4`; la banda de la pared sigue con C = 100. Frente a mallas ajustadas: rotor de Booy en barril
+  redondo −2.2 % (antes −3.2 %), par de husillos −9.2/−5.5/−3.8 % con 0.30/0.20/0.14 mm (antes −34 %). Las cifras de D1–D3 se rehicieron.
+  Las medidas de convergencia que se habían anotado en D1 y D2 (7125, 7824, 8471 W/m) no eran las del código: daba 7125, 7327, 7442.
+* **Fracción de volumen por subceldas** (`χ` media en subceldas de cada elemento cortado): Couette con Taylor-Hood −1.0 % → −0.2 %, pero
+  P1 peor con C = 100 (necesitaría C ≈ 30), y en el doble husillo un 3 % más de potencia. No se adoptó: el error grande era la filtración.
+* **Periodicidad** como ataduras de grados de libertad (`System._ties`, resueltas en cadena). El salto de presión necesita también la
+  tracción `Δ n` en las caras esclavas, porque la presión entra sin derivar.
+* **Canal del husillo** en el marco del husillo (Tadmor): las esquinas filete–barril son de la pared (si no, error de primer orden) y la
+  potencia usa la velocidad real de los nodos del barril. `nonlinearTol` controla ahora también el Newton estacionario (antes 1e-10 fijo),
+  porque el balance de energía con ley de potencia necesita un Newton más apretado.
+* **D4d pendiente:** los elementos 3D de transporte y de amasado necesitan la periodicidad axial con giro (ya está) y referencias
+  publicadas de potencia y par (datos del usuario o de la literatura) para compararlos.

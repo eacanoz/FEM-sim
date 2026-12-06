@@ -682,7 +682,8 @@ class modelSolver():
         temperature of 300, omega ~ 1e6) would dominate the norm over a field of order 1 (a concentration).
         Only the norm is scaled: the Newton step is computed with the unscaled system.
 
-        Stops when ||R|| <= rtol * ||R0|| or ||R|| <= atol (scaled norms), or when a full Newton step moves the unknowns with
+        Stops when ||R|| <= rtol * ||R0|| or ||R|| <= atol (scaled norms; rtol is the option 'Nonlinear Tolerance', 1e-10 by
+        default, and atol the smaller of rtol and 1e-10), or when a full Newton step moves the unknowns with
         an equation of their own by less than 1e-10 of the size of their field (System.negligible_update): a state that
         starts near the solution is at the round-off floor of the residual already. It also stops, as converged, when the
         line search finds no descent in two consecutive iterations with a residual already below 1e-6 of the initial one
@@ -692,8 +693,8 @@ class modelSolver():
 
         sim_logger.info("------- Starting Newton-Raphson nonlinear solver -------")
 
-        rtol = 1e-10
-        atol = 1e-10
+        rtol = self.solverOptions.get('Nonlinear Tolerance', 1e-10)
+        atol = min(rtol, 1e-10)
         max_iterations = 200
         lam_min = 1.0 / 1024.0
 

@@ -21,10 +21,10 @@
 # la penalización). Con elementos lineales el PSPG deja que el flujo se comprima un poco dentro de los husillos y la potencia del par incluye
 # un trabajo de la presión que no calienta (un tercio de ella en esta sección).
 #
-# La potencia converge con la malla en primer orden y despacio (la penalización desplaza la pared una fracción de elemento, y las holguras
-# miden 1 mm): con 0.30, 0.20 y 0.14 mm en las holguras da 7125, 7824 y 8471 W/m a 60 rpm (6 ángulos), y la extrapolación da unos 9500.
-# Con la malla por defecto la potencia, y con ella el calentamiento, queda un 25 % por debajo. El balance de calor sí es exacto respecto
-# de la potencia calculada.
+# La potencia converge con la malla en primer orden (la penalización desplaza la pared una fracción de elemento, y las holguras miden 1 mm):
+# con 0.30, 0.20 y 0.14 mm en las holguras da 9024, 9223 y 9358 W/m a 60 rpm (6 ángulos). En un ángulo, frente a una malla ajustada a los
+# husillos, queda un 9, 5.5 y 4 % por debajo: con la malla por defecto el calentamiento es un 9 % bajo. El balance de calor sí es exacto
+# respecto de la potencia calculada. Con la malla por defecto: 8.6 kW/m de media, 378 °C sin atemperar y 230 °C con los núcleos a 200 °C.
 #
 # Parámetros: python Example_Twin_Screw_Heat_2D.py [rpm, 60 por defecto] [ángulos por medio giro, 12] [tamaño en las holguras en mm, 0.3]
 

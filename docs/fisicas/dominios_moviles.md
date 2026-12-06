@@ -25,6 +25,12 @@ movimiento recibe una penalización (Brinkman):
   * Con la penalización y el τ de antes, `τ κ = C/12` domina las filas de continuidad de los elementos cortados y la presión pierde la
     escala (en Couette, un rango de presión 1000 veces el exacto). La reacción mantiene `τ κ < 1`.
   * `flow.pspg_bodies = False` vuelve a la forma anterior. Con piezas, `FlowTerm` usa su camino de numpy, no el núcleo compilado.
+* **Penalización rígida en el interior (`interior_penalty`, 1e4 por defecto).** C = 100 es la elección de la banda de la pared. En los
+  elementos que quedan enteros a más de un elemento dentro de la pieza (todos sus nodos a `φ < −h`) la penalización sube a
+  `interior_penalty · μ_ref / h²`. Con C = 100 en todo el interior, la pieza es un medio poroso de permeabilidad `h²/C`, y en una pieza
+  gruesa con malla gruesa por dentro la masa la atraviesa: en la sección de doble husillo, con unos 100 bar a través de las crestas, esa
+  filtración se llevaba un tercio de la potencia y no bajaba al afinar las holguras. La banda de la pared no cambia (sigue siendo C = 100),
+  así que el par de Couette es el mismo. `interior_penalty = C` vuelve a la forma anterior. `MovingBody.coefficient` da `κ χ` con las dos.
 * **Sin indicador suavizado.** Cualquier cola de `χ` multiplicada por la penalización se vuelve rígida, así que solo engorda la pieza.
 * `μ_ref` es la viscosidad del flujo, o `mu0` de su ley de viscosidad. Si la ley no tiene `mu0`, hay que darla (`MovingBody(mu_ref=...)`).
   Conviene una del orden de la viscosidad en las holguras.
@@ -76,13 +82,15 @@ Son funciones de nivel con `φ < 0` dentro y se combinan con `|` (unión), `&` (
 
 | Caso | Resultado |
 |---|---|
-| Couette entre un disco inmerso que gira (R1 = 0.5) y una pared fija (R2 = 1), malla que no ve el disco | velocidad en la holgura al 1.9 % → 1.3 % y par al 2.4 % → 1.2 % (P1, h = 0.05 → 0.025, primer orden); Taylor-Hood: 1.5 % y 1.8 %; rotación rígida dentro a 3e-4 |
+| Couette entre un disco inmerso que gira (R1 = 0.5) y una pared fija (R2 = 1), malla que no ve el disco | velocidad en la holgura al 2.0 % → 1.3 % y par al 2.5 % → 1.2 % (P1, h = 0.05 → 0.025, primer orden); Taylor-Hood: 1.5 % y 1.8 %; rotación rígida dentro a 1e-5 |
 | Perfiles de Booy de 1, 2 y 3 filetes girando juntos | el contorno de uno toca el otro en cada ángulo sin entrar (φ ≥ 0 con mínimo ≤ 2e-3 R) |
 | Placa girada 0.7 rad por el movimiento frente a un polígono ya girado | el mismo flujo (1e-8) |
 | Marcha transitoria casi reptante hasta t = 0.5 | igual al estacionario con la placa a 0.5 rad (2 %), distinto del de 0 rad |
 | Barrido cuasi-estacionario de un rodete de 2 palas | el par se opone al giro y se repite tras media vuelta (5 %) |
 | Rotor 3D (cilindro en una caja) y tornillo helicoidal | velocidad rígida dentro, par sobre z; la hélice es el perfil girado |
-| Sección de doble husillo (perfiles de Booy con 1 mm de holgura), P1 frente a Taylor-Hood | trabajo de la presión: 38 % → 41 % de la potencia sin la penalización en el PSPG, 19 % → 11 % con ella (h = 1 → 0.7 mm); potencia 9018 W/m frente a 8463 de Taylor-Hood (3707 sin ella) |
+| Sección de doble husillo (perfiles de Booy con 1 mm de holgura), P1 frente a Taylor-Hood | trabajo de la presión: 41 % → 46 % de la potencia sin la penalización en el PSPG, 33 % → 18 % con ella (h = 1 → 0.7 mm); potencia 12909 W/m frente a 11806 de Taylor-Hood (3830 sin ella) |
+| Rotor de Booy de 2 filetes en un barril redondo frente a una malla ajustada (`Test/test_extruder.py`) | par a −2.2 % con el interior rígido (−3.2 % con C = 100 dentro); caudal por la holgura igual por cada línea radial (3.4 %) y al de la lubricación (3 %) |
+| Par de husillos con 1 mm de holgura, un ángulo, frente a una malla ajustada (17141 W/m) | potencia a −9.2, −5.5 y −3.8 % con 0.30, 0.20 y 0.14 mm en las holguras (interior rígido); con C = 100 dentro, −34 % |
 
 Ejemplo: `examples/Example_Twin_Screw_2D.py`, sección de un doble husillo bilobular (D = 38 mm, C = 32 mm, holgura de 1 mm, 100 rpm,
 1000 Pa·s) en un barril en ocho. Hace 9 posiciones en medio giro en unos 10 s con 8000 nodos y da el par de cada husillo y la potencia frente
@@ -91,11 +99,14 @@ al ángulo (`resultados_vtk/doble_husillo_2d.png`).
 ## 5. Limitaciones
 
 * Primer orden en h junto a la pared de la pieza. Las holguras de cresta necesitan varios elementos: con 0.6 mm en una holgura de 1 mm, el
-  par del ejemplo es solo indicativo.
+  par del ejemplo es solo indicativo. Se probó `χ` como fracción de volumen por subceldas en los elementos cortados: mejora el Couette con
+  Taylor-Hood (par de −1.0 % a −0.2 %) pero empeora P1 con C = 100 y cambia poco la sección de doble husillo (unos 3 %), así que no se
+  adoptó. Lo que sí cambiaba el resultado era la filtración por el interior (arriba).
 * Con elementos lineales queda la compresión habitual del PSPG, que baja con h (en la sección de doble husillo, el trabajo de la presión
-  es el 19 % y el 11 % de la potencia con 1 y 0.7 mm). Con Taylor-Hood es cero; úsese para balances de energía.
+  es el 33 % y el 18 % de la potencia con 1 y 0.7 mm). Con Taylor-Hood es cero; úsese para balances de energía.
 * En la banda de elementos cortados, la reacción debilita la estabilización y la presión oscila más (en Couette, un rango de 3.5 en la
   banda frente a 1.0 sin ella, y 0.3 en el fluido en ambos casos). La fuerza sobre la pieza sale de la penalización, no de esa presión.
-* No hay marco rotatorio ni malla deslizante (fases D5 y D6 del plan). El calor en las piezas (D2) está en
+* No hay marco rotatorio ni malla deslizante (fases D5 y D6 del plan). El canal desarrollado de un husillo simple, las condiciones
+  periódicas y el análisis de las holguras de cresta (D4) están en `docs/fisicas/extrusora.md`. El calor en las piezas (D2) está en
   `docs/fisicas/calor_piezas_moviles.md`, y el trazado de partículas y los índices de mezcla (D3) en `docs/fisicas/analisis_mezcla.md`.
 * En axisimetría la pieza solo puede trasladarse a lo largo del eje (por ejemplo, un pistón).

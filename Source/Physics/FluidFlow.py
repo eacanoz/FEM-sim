@@ -1524,7 +1524,7 @@ class FlowTerm:
         x = self.system.disc.x_gp
         sigma, force = 0.0, 0.0
         for b in self.bodies:
-            c = b.kappa * b.body.fraction(x, b.t - back)
+            c = b.body.coefficient(self.system.disc, b.kappa, b.t - back)
             sigma, force = sigma + c, force + c[..., None] * b.body.motion.velocity_field(x, b.t - back)
         return sigma, force
 

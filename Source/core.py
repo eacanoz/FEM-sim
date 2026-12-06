@@ -89,12 +89,52 @@ class Model(object):
         self._system_cache = None  # System, rebuilt at the start of every solve()
         self.collect_above_dofs = 10000   # a discarded System of more dofs is collected at once (see _discard_system)
         self.mesh_velocity = None  # nodal velocity of the mesh (n_nodes, dim) of an ALE step: the convection uses u - w (moveNodes with dt)
+        self.periodic = []         # periodic boundaries (addPeriodic): node pairs, rotation and jumps
 
     @property
     def mesh(self):
 
         """Returns the mesh of the model."""
         return self._mesh
+
+    def addPeriodic(self, facets, shift=None, angle=0.0, center=None, axis=(0.0, 0.0, 1.0), jumps=None):
+
+        """Periodic boundary: the facets (a side of the mesh, as from mesh.boundary_edges / boundary_faces) are the image of another side by
+        x -> R (x - center) + center + shift, a translation (`shift`), a rotation by `angle` [rad] about `center` (about `axis` in 3D), or both.
+        Every field of the model is the same on both sides (the nodes must match: a periodic mesh), vectors of the dimension of the mesh turned
+        by R. jumps: {field: d}, the field on the image side minus that on these facets, a constant (the rise of the pressure over one
+        period: the mean pressure gradient that drives a developed flow). Call once per pair of sides; a corner shared by two pairs follows
+        both. Applied to the system of every physics (System.tie_periodic)."""
+
+        from scipy.spatial import cKDTree
+
+        mesh = self._mesh
+        dim = self._PD
+        xyz = np.array(mesh.coords, dtype=float)[:, :dim]
+        nodes = np.unique(np.array([n for facet in facets for n in facet], dtype=int))
+        if nodes.size == 0:
+            raise ValueError("addPeriodic: no hay facetas.")
+        shift = np.zeros(dim) if shift is None else np.asarray(shift, dtype=float)
+        center = np.zeros(dim) if center is None else np.asarray(center, dtype=float)
+        if dim == 2:
+            c, s_ = np.cos(angle), np.sin(angle)
+            R = np.array([[c, -s_], [s_, c]])
+        else:
+            k = np.asarray(axis, dtype=float) / np.linalg.norm(axis)
+            K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+            R = np.eye(3) + np.sin(angle) * K + (1 - np.cos(angle)) * K @ K
+        images = (xyz[nodes] - center) @ R.T + center + shift
+        size = float(np.ptp(xyz, axis=0).max())
+        distance, masters = cKDTree(xyz).query(images)
+        tol = 1e-6 * size
+        if np.any(distance > tol):
+            bad = nodes[np.argmax(distance)]
+            raise ValueError(f"addPeriodic: la imagen del nodo {bad} no es un nodo de la malla (a {distance.max():.3g}); la malla debe ser "
+                             "periodica (gmsh: setPeriodic).")
+        pairs = [(int(a), int(b)) for a, b in zip(nodes, masters) if a != b]
+        self.periodic.append({'pairs': pairs, 'rotation': None if angle == 0.0 else R, 'jumps': dict(jumps or {}),
+                              'facets': [tuple(f) for f in facets]})
+        self._system_cache = None
 
     @property
     def physics_status(self):
@@ -265,7 +305,7 @@ class Model(object):
         a CFL that starts at cfl0 and grows as the residual falls, for hard problems or poor initial guesses; it reaches
         the same steady solution). relaxation = {field: factor} takes only that fraction of the update of a field.
         nonlinearMaxIter: limit of the pseudo-transient march (default 500). nonlinearTol: residual, relative to the first one, at
-        which the march stops (default 1e-10). cflMax: upper limit of its CFL (default 1e14, practically none); a moderate one (30)
+        which the march, or the Newton iteration, stops (default 1e-10). cflMax: upper limit of its CFL (default 1e14, practically none); a moderate one (30)
         damps the limit cycle of a march whose residual stalls while the CFL grows (k-omega SST with a boundary-layer mesh)."""
 
         Study = _as_enum(StudyType, Study, {'steady': 'steady_state', 'steady-state': 'steady_state', 'stationary': 'steady_state'})

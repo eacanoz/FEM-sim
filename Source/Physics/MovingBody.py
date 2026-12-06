@@ -7,8 +7,13 @@
 # chi is evaluated at the Gauss points: a cut element whose inner Gauss points are held to the rigid velocity is held almost whole (its velocity
 # is a polynomial), so a stiff penalty moves the wall of the part outwards by a fraction of an element. A soft one lets the flow into a Brinkman
 # layer of thickness sqrt(mu / kappa) = h / sqrt(C). C = 100 balances the two (Couette between cylinders, Test/test_moving_body.py: torque within
-# 2.4 % with 20 linear elements across the gap and 1.8 % with Taylor-Hood, converging at first order; C = 1e4 gives 16 % and 8 %). Inside the part
+# 2.5 % with 20 linear elements across the gap and 1.8 % with Taylor-Hood, converging at first order; C = 1e4 gives 16 % and 8 %). Inside the part
 # the slip is about grad p h^2 / (C mu): small where the gap is resolved. Refine the mesh in the gaps.
+#
+# Interior. With C = 100 everywhere a part is a porous medium of permeability h^2 / C, and a thick part with a coarse mesh inside lets the melt
+# through it where it builds pressure across its crests (twin-screw section: a third of the power, and it did not fall as the gaps were refined).
+# The elements whose nodes all lie more than one element inside the part (phi < -h) take interior_penalty (1e4) instead of C: away from the wall
+# a stiff penalty moves nothing. MovingBody.coefficient gives kappa chi with both, for the flow, the loads and the period averages.
 #
 # PSPG (equal order): the penalty enters the momentum residual of the stabilization, sigma (u - u_s) with sigma = sum kappa chi, and tau gets it as a
 # reaction, tau_b = 1 / sqrt(tau^-2 + sigma^2) (FlowTerm; ImmersedPSPGTerm for a linear flow). Without the penalty that residual is grad p inside a
@@ -127,15 +132,18 @@ class MovingBody:
 
     penalty: C in kappa = C mu_ref / h^2 (see the header for the choice of 100). mu_ref: viscosity that scales the penalty (default: the
     viscosity of the flow, or mu0 of its law). Use one with the order of the viscosity in the gaps: a much larger one stiffens the part and moves
-    its wall outwards, a much smaller one lets the flow through it."""
+    its wall outwards, a much smaller one lets the flow through it. interior_penalty: C in the elements that lie whole inside the part (all their
+    nodes more than one element inside), where a stiff penalty does not move the wall: it keeps the melt from seeping through the part, whose permeability is
+    h^2 / C (a coarse mesh inside a screw that builds pressure across its crest let 8 % of the flow of the gap through it with C = 100)."""
 
-    def __init__(self, shape, motion, penalty=100.0, mu_ref=None, name=None):
+    def __init__(self, shape, motion, penalty=100.0, mu_ref=None, name=None, interior_penalty=1.0e4):
 
         if shape.dim != motion.dim:
             raise ValueError(f"La forma es {shape.dim}D y el movimiento {motion.dim}D.")
         self.shape = shape
         self.motion = motion
         self.penalty = float(penalty)
+        self.interior_penalty = max(float(interior_penalty), self.penalty)
         self.mu_ref = mu_ref
         self.name = name
 
@@ -169,6 +177,18 @@ class MovingBody:
         h = ops.element_size(disc)[:, None]
         return self.penalty * ops.at_gauss(disc, self.reference_viscosity(flow)) / h ** 2
 
+    def coefficient(self, disc, kappa, t):
+
+        """kappa chi at the Gauss points (nel, ngp) at the time t, with kappa (from self.kappa) raised to interior_penalty / penalty in the
+        elements that lie deep inside the part: all their nodes at least one element size inside its boundary (phi < -h), so that the band
+        of elements next to the wall keeps the penalty that places it."""
+
+        chi = self.fraction(disc.x_gp, t)
+        if self.interior_penalty > self.penalty:
+            phi = self.shape(self.motion.to_reference(disc.node_xy[disc.conn], t))              # (nel, nne)
+            deep = phi.max(axis=1) < -ops.element_size(disc)
+            kappa = np.where(deep[:, None], kappa * (self.interior_penalty / self.penalty), kappa)
+        return kappa * chi
 
 class ImmersedBodyTerm:
 
@@ -200,7 +220,7 @@ class ImmersedBodyTerm:
             return
         self.t = t
         disc, layout = self.system.disc, self.system.layout
-        c = self.kappa * self.body.fraction(disc.x_gp, t)                                  # (nel, ngp)
+        c = self.body.coefficient(disc, self.kappa, t)                                     # (nel, ngp)
         us = self.body.motion.velocity_field(disc.x_gp, t)                                 # (nel, ngp, dim)
         self.c, self.us = c, us
         self.K = layout.scatter_matrix(ops.vector_mass(disc, c), self.ru, self.ru)
@@ -485,7 +505,7 @@ class PeriodAverage:
             phi = mu * g2
             p = 0.0
             for body, kappa in zip(self.bodies, kappas):
-                c = kappa * body.fraction(disc.x_gp, t)
+                c = body.coefficient(disc, kappa, t)
                 us = body.motion.velocity_field(disc.x_gp, t)
                 slip = u - us
                 phi = phi + c * np.einsum('ega,ega->eg', slip, slip)
@@ -625,7 +645,7 @@ def body_loads(model, body, t=None):
     t = flow.moving_time if t is None else float(t)
     U = np.asarray(layout.split(np.array(model._state()))['u'], dtype=float)
     u = np.matmul(disc.N, U[disc.conn])
-    f = (body.kappa(disc, flow) * body.fraction(disc.x_gp, t))[..., None] * (u - body.motion.velocity_field(disc.x_gp, t))
+    f = body.coefficient(disc, body.kappa(disc, flow), t)[..., None] * (u - body.motion.velocity_field(disc.x_gp, t))
     w = disc.detJw[..., None]
     c = body.motion.center_at(t)
     r = disc.x_gp - c
