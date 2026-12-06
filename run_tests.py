@@ -65,6 +65,7 @@ SUITES = [
     "Test/test_mixing.py",
     "Test/test_moving_heat.py",
     "Test/test_extruder.py",
+    "Test/test_plasticating.py",
     "Test/test_moving_free_surface.py",
     "Test/test_remesh.py",
     "Test/test_remesh_3d.py",

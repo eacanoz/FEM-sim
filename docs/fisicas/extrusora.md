@@ -1,7 +1,8 @@
-# Extrusora: canal de un husillo, condiciones periódicas y holguras de cresta (fase D4)
+# Extrusora: canal de un husillo, condiciones periódicas, holguras de cresta (fase D4) y modelo 1D de plastificación
 
 Casos de uso de extrusión sobre las piezas superpuestas de `docs/fisicas/dominios_moviles.md`: el canal desarrollado de un husillo simple
-frente a la teoría de Tadmor, y las holguras de cresta de un doble husillo frente a la lubricación. Para eso hacen falta condiciones
+frente a la teoría de Tadmor, las holguras de cresta de un doble husillo frente a la lubricación, y el husillo entero en 1D (tolva, tapón de
+sólidos, fusión y fundido; sección 7). Para eso hacen falta condiciones
 periódicas, que sirven también fuera de la extrusora. Código: `Source/Physics/Extruder.py`, `Model.addPeriodic` (`Source/core.py`) y
 `System.tie_periodic` (`Source/Simulation/System.py`). Plan: `docs/PLAN_DOMINIOS_MOVILES.md`.
 
@@ -78,6 +79,12 @@ un campo en puntos sueltos.
 
 ## 5. Ejemplos
 
+**`examples/Ejemplo_Extrusora_Husillo.ipynb`** (cuaderno de aplicación): una extrusora de 60 mm con PP de la biblioteca (Cross–Arrhenius
+a 230 °C). Muestra los campos dentro del canal (arrastre, circulación, cizalla y viscosidad, con la fuga sobre el filete), las
+características del husillo a 60, 90 y 120 rpm cruzadas con la de un cabezal de lámina con el filtro limpio y sucio (puntos de
+operación), la potencia, el par, la energía específica y el calentamiento adiabático, la pérdida de producción por desgaste de la holgura
+(0.1 a 0.8 mm) y la presión en las crestas de un doble husillo. Unos 3 minutos en total.
+
 **`examples/Example_Single_Screw_Channel.py`**: característica de un husillo de 60 mm, canal de 6 mm, paso cuadrado (φ = 17.7°), filete de
 6 mm, 60 rpm, celda de 16×6 (unos 20 s en total).
 
@@ -106,3 +113,96 @@ la holgura coincide con el de la lubricación al 2–5 %. Potencia media 73 kW/m
   caudal de lubricación.
 * **Elementos 3D de transporte y de amasado de doble husillo** (D4d): pendientes. Necesitan la periodicidad axial con giro (ya disponible)
   y referencias publicadas de potencia y par para compararlos.
+
+## 7. Extrusora completa en 1D: tolva, sólidos, fusión y fundido (`Source/Physics/Plasticating.py`)
+
+`ScrewChannel` resuelve en 3D la masa ya fundida. Para el husillo entero, de la tolva a la punta, hay un modelo por zonas a lo largo del
+eje, en el mismo marco del husillo y con el canal plano (ángulo de hélice del barril, ancho W normal a los filetes, profundidad H(a) por
+tramos). Da la producción, la presión, el lecho sólido y la potencia a lo largo del husillo en unos segundos.
+
+### Zonas
+
+1. **Tolva (Janssen):** `janssen_pressure(ρ_aparente, h, D_tolva, f_pared, K)`, la presión bajo la columna de granza:
+   `P0 = ρ g D / (4 f K) [1 − exp(−4 f K h / D)]`.
+2. **Tapón de sólidos (Darnell y Mol 1956, forma de placas).** La granza compactada avanza como un tapón. El barril desliza sobre él con
+   la velocidad relativa al ángulo de transporte θ, y el caudal fija θ:
+   `G = ρ_lecho V_b tanθ tanφ / (tanθ + tanφ) · π H (D − H) · W / (W + e)`.
+   Balance de fuerzas en una rebanada: fricción del barril f_b P W a lo largo de la velocidad relativa, reacción del filete de empuje
+   `F* = f_b P W sin(θ + φ)`, frenado del núcleo, los flancos y la reacción (f_s):
+   `dP/dz = B P`, `B = [f_b cos(θ + φ) − f_s (1 + 2 K H / W) − f_s f_b sin(θ + φ)] / H`. La presión sube de forma exponencial. Un caudal
+   por encima de la capacidad del tapón (θ → 90°, el tapón gira con el barril como una tuerca) se rechaza.
+3. **Fusión (Tadmor 1967, lecho sólido contiguo).** Empieza donde el barril pasa del punto de fusión `T_m` (no hay zona de retardo). Una
+   película de fundido separa el lecho (ancho X, velocidad constante V_sz) del barril, y el barril la arrastra a un charco junto al filete de
+   empuje. Con temperatura lineal en la película y la mitad de su disipación hacia la interfaz:
+   `ω = Φ √X`, `Φ = √(ρ_m V_bx [k_m (T_b − T_m) + μ V_j² / 2] / (C_s (T_m − T_s) + λ))`, y el lecho se estrecha según
+   `d(ρ_s V_sz X H)/dz = −ω`. Canal de profundidad constante: `X/W = (1 − Φ z / (2 ρ_s V_sz H √W))²`; con conicidad lineal
+   `H = H1 − A z`: `X/W = [ψ/A − (ψ/A − 1) √(H1/H)]²`, `ψ = Φ / (ρ_s V_sz √W)`. La viscosidad de la película se toma a la cizalla
+   `V_j / δ` (espesor medio 2/3 de δ(X)) y a `(T_b + T_m)/2`. La presión en la zona de fusión es la de un canal de fundido de ancho W con
+   todo el caudal (el lecho se mueve con la masa).
+4. **Fundido:** el canal de Tadmor con los factores de forma, a la viscosidad de la ley en `V_b / H` y a la temperatura del barril.
+
+**Punto de operación** (tolva llena): el caudal con el que la presión en la punta es la que pide el cabezal, `die(Q)`.
+
+**Avisos:**
+* `solids_limited`: el tapón no puede llevar el caudal.
+* `plugging`: el canal se estrecha más deprisa de lo que funde el lecho (X > W), es decir, el lecho se atasca. Es el origen del
+  bombeo irregular (*surging*).
+* `starved`: el canal queda parcialmente lleno (presión negativa en el cálculo).
+* `unmelted`: llegan gránulos sin fundir a la punta.
+
+```python
+from Source.Physics.Plasticating import Polymer, Screw, PlasticatingExtruder, janssen_pressure
+
+pp = Polymer(rho_bulk=520, rho_bed=750, rho_m=740, f_barrel=0.45, f_screw=0.25, K=0.6, T_m=165, heat_of_fusion=100e3, C_s=2100,
+             k_m=0.18, Cp_m=2800, law=ley_de_viscosidad)
+husillo = Screw(D=60e-3, pitch=60e-3, e=6e-3, sections=[(0.6, 8e-3, 8e-3), (0.6, 8e-3, 3e-3), (0.6, 3e-3, 3e-3)])
+ext = PlasticatingExtruder(husillo, pp, barrel=[(0.24, 50), (1.8, 220)], die=lambda Q: dp_cabezal(Q),
+                           hopper_pressure=janssen_pressure(520, 0.5, 0.25))
+r = ext.run(rpm=90)                # o ext.run(90, G=...) con el caudal impuesto
+r['G'], r['P'], r['X_W'], r['melt_start'], r['melt_end'], r['power'], r['torque'], r['specific_energy']
+```
+
+### Validación (`Test/test_plasticating.py`)
+
+| Caso | Resultado |
+|---|---|
+| Janssen: columna baja y columna alta | `ρ g h` (3e-3) y `ρ g D / (4 f K)` (1e-12) |
+| Tapón: el caudal desde θ, el ángulo de la velocidad relativa y el balance de fuerzas escrito con vectores | 1e-12 y residuo 1e-9 |
+| Tapón con barril frío y profundidad constante | `P0 exp(B z)` a 1e-10; aviso de gránulos sin fundir |
+| Lecho en canal de profundidad constante (newtoniano) | perfil cerrado a 4e-15; final de la fusión a 1e-6 |
+| Lecho en canal cónico (Tadmor) | perfil cerrado a 2e-9 |
+| Película: `Φ √X` frente a la integración numérica del balance de masa y calor a través del lecho | 1e-6 |
+| Canal de fundido 1D frente a `ScrewChannel` 3D al mismo gradiente | 2.1e-3 del caudal de arrastre (el error de la malla 3D) |
+| Punto de operación con un cabezal y con el doble de resistencia; caudal por encima de la capacidad del tapón; barril frío; compresión brusca | presión en la punta = la del cabezal (1e-6), menos caudal y más presión con el cabezal más cerrado; se rechaza; `unmelted`; `plugging` |
+
+### Ejemplo (`examples/Example_Plasticating_Extruder.py`)
+
+Husillo de 60 mm, L/D 30, con alimentación de 10 D a 8 mm, compresión de 10 D de 8 a 3 mm y dosificación de 10 D a 3 mm. Garganta a 50 °C
+durante 4 D y barril a 200/220/230 °C. PP de la biblioteca (datos del sólido representativos), con el cabezal de lámina del cuaderno.
+
+| rpm | kg/h | bar en la punta (máx.) | fusión | kW | kWh/kg |
+|---|---|---|---|---|---|
+| 60 | 40.1 | 171 (342) | 4.0 → 18.2 D | 4.5 | 0.113 |
+| 90 | 60.2 | 202 (414) | 4.0 → 19.9 D | 8.0 | 0.132 |
+| 120 | 80.3 | 229 (470) | 4.0 → 21.0 D | 11.8 | 0.147 |
+
+* **Presión:** el máximo está al final de la compresión, y la dosificación (3 mm) pierde presión hasta la del cabezal.
+* **Final de la fusión:** se retrasa con las rpm y se adelanta con el barril más caliente. Con el barril a 190 °C, a partir de 70 rpm
+  termina después de la compresión (20 D): llegan gránulos a la dosificación.
+* **Potencia:** la del tapón de sólidos se concentra al final de la garganta fría, donde la presión del tapón es más alta (calor de
+  fricción).
+
+Figura: `resultados_vtk/extrusora_1d.png`. Unos 4 s por punto de operación.
+
+### Límites
+
+* **Constante de la fusión.** `Φ` sale de la deducción de arriba. La forma impresa en Tadmor y Klein (1970) puede diferir en un factor
+  numérico, y no se pudo contrastar con el texto. `melting_scale` multiplica `Φ` para calibrarlo con la longitud de fusión medida en una
+  máquina (husillo extraído en frío).
+* **Isotermo en el fundido.** La masa se toma a la temperatura del barril; la disipación se informa pero no calienta. El calor de fricción
+  del tapón no calienta la granza (`T_feed` fija).
+* **Sin zona de retardo** (la fusión empieza donde el barril pasa de T_m), sin fuga sobre los filetes, sin curvatura, solo alimentación a
+  tolva llena (no dosificada), lecho con velocidad constante (Tadmor).
+* **Presión en la zona de fusión** con el canal entero como fundido: una aproximación. El charco de fundido solo con su ancho no sirve al
+  principio, cuando es estrecho.
+* **Datos del sólido:** la fricción granza–acero depende de la temperatura y de la presión (aquí es constante) y pide medidas.
