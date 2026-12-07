@@ -98,6 +98,7 @@ class ff(physics):
         self.moving_bodies = []                      # rigid parts superposed on the mesh (addMovingBody: screws, rotors, impellers)
         self.moving_time = 0.0                       # time of the parts in a steady solve; start of their motion in a transient one
         self.pspg_bodies = True                      # the parts in the residual and tau of PSPG (ImmersedPSPGTerm)
+        self.rotating_frames = []                    # zones solved in a rotating frame (addRotatingFrame: MRF / SRF)
 
         # A quadratic mesh means Taylor-Hood: inf-sup stable, so without PSPG or the stress it needs
         self.taylor_hood = bool(ELEMENTS[element_type_of(model.mesh)].linear_subspace)
@@ -208,6 +209,20 @@ class ff(physics):
         self.moving_bodies.append(body)
         return body
 
+    def addRotatingFrame(self, omega, center, axis=(0.0, 0.0, 1.0), region=None, name=None):
+
+        """A zone solved in the frame that turns at omega [rad/s] about center (about z in 2D, about `axis` in 3D): Coriolis and centrifugal
+        forces in the absolute-velocity formulation (Source/Physics/RotatingFrame.py; MRF, or SRF with region=None, the whole domain).
+        Needs inertia (setInertia). Velocity conditions stay absolute: a wall that turns with the zone takes frame.wall_velocity(x).
+        Returns the RotatingFrame."""
+
+        from Source.Physics.RotatingFrame import RotatingFrame
+        frame = RotatingFrame(omega, center, axis=axis, region=region, name=name)
+        if frame.dim != self.dim:
+            raise ValueError(f"El marco rotatorio es {frame.dim}D y el flujo {self.dim}D.")
+        self.rotating_frames.append(frame)
+        return frame
+
     def setBodyForce(self, f):
 
         """Force per unit volume [N/m3]: a constant vector, or a function f(x, y) returning the components."""
@@ -312,6 +327,12 @@ class ff(physics):
             if name is not None and name not in layout.names:
                 raise ValueError(f"La fisica de flujo usa el campo '{name}', que no existe en el modelo "
                                  "(combine con la fisica de calor: Model(psc=[ff, ht])).")
+
+        if self.rotating_frames:
+            if not self.inertia:
+                raise ValueError("El marco rotatorio necesita la inercia: flow.setInertia(True) (sin ella no hay Coriolis ni centrifuga).")
+            if disc.axisymmetric:
+                raise ValueError("El marco rotatorio necesita una malla plana o 3D (la axisimetria no tiene componente de giro).")
 
         system.require_constraint(layout.dofs('p')[:, 0])
         for edges, tangential, law in self.slip_walls:
@@ -471,6 +492,33 @@ class ff(physics):
         force = -R[layout.node_dofs('u', nodes)].sum(axis=0)
 
         return 2.0 * np.pi * force if model.geometry.axisymmetric else force
+
+    def boundaryTorque(self, edges, center, rate=None):
+
+        """Torque of the fluid on the boundary formed by `edges` about `center`, from the same reactions as boundaryForce: sum of
+        (x_n - c) x F_n over its nodes. Plane: the z component per unit depth [N m/m]; 3D: the vector [N m]. Power to turn a wall at
+        omega: -torque . omega."""
+
+        model = self.modelRef
+        if model.geometry.axisymmetric:
+            raise ValueError("En axisimetria el par sobre el eje es nulo sin componente de giro.")
+        system, layout = model._system(), model.layout
+        x = model._state()
+
+        saved, system.time = system.time, None
+        try:
+            _, R = system._assemble(x)
+        finally:
+            system.time = saved
+        if rate is not None:
+            R = R + system.mass() @ np.asarray(rate, dtype=float)
+
+        nodes = np.unique(np.ravel(edges))
+        F = -R[layout.node_dofs('u', nodes)]
+        r = np.asarray(model.mesh.coords, dtype=float)[nodes, :self.dim] - np.asarray(center, dtype=float)
+        if self.dim == 2:
+            return float(np.sum(r[:, 0] * F[:, 1] - r[:, 1] * F[:, 0]))
+        return np.cross(r, F).sum(axis=0)
 
     def derived_fields(self, model):
 
@@ -1132,6 +1180,20 @@ class FlowTerm:
             self.law = _pointwise_viscosity(flow.viscosity_law, len(self.fields))
         self._compiled = None
         self.bodies = []             # ImmersedBodyTerm of the parts: their penalty in R_M and their reaction in tau (MovingBody.py)
+        # rotating frames (RotatingFrame.py): u_f = Omega x (x - c) joins the convecting velocity, rho Omega x u the momentum residual
+        self.frame_velocity, self.coriolis = None, None
+        if flow.rotating_frames:
+            disc = system.disc
+            rho = ops.at_gauss(disc, flow.rho)
+            nel, ngp, _, dim = disc.B.shape
+            self.frame_velocity = np.zeros((nel, ngp, dim))
+            self.coriolis = np.zeros((nel, ngp, dim, dim))
+            for frame in flow.rotating_frames:
+                uf, mask = frame.gauss(disc, flow.modelRef.mesh)
+                if np.any(mask & np.any(self.coriolis != 0.0, axis=(1, 2, 3))):
+                    raise ValueError("Dos marcos rotatorios comparten elementos: las zonas deben ser disjuntas.")
+                self.frame_velocity += uf
+                self.coriolis += (rho * mask[:, None])[..., None, None] * frame.cross_matrix()
 
         layout = system.layout
         self.V = None
@@ -1206,7 +1268,7 @@ class FlowTerm:
 
     def contribution(self, x, tangent=True):
 
-        if self.compiled and not self.bodies:
+        if self.compiled and not self.bodies and self.coriolis is None:
             # Compiled residual, and its automatic derivative as the tangent (Source/Physics/FlowKernel.py)
             if self._compiled is None:
                 from Source.Physics.FlowKernel import CompiledFlowResidual
@@ -1336,6 +1398,15 @@ class FlowTerm:
             if tangent:
                 dpen = np.einsum('eg,ac,gj->egajc', reaction, eye, N)
 
+        if self.coriolis is not None:                                             # rotating frame: rho Omega x u
+            cor = np.einsum('egac,egc->ega', self.coriolis, u)
+            RM_space = RM_space + cor
+            Ru += np.matmul(N.T, w[..., None] * cor)
+            if tangent:
+                dcor = np.einsum('egac,gj->egajc', self.coriolis, N)
+                blocks.append((np.einsum('eg,gi,egajc->eiajc', w, N, dcor).reshape(nel, nne * dim, nne * dim), ru, ru))
+                dpen = dcor if dpen is None else dpen + dcor
+
         # The stabilization uses the time-discrete momentum residual of the step, evaluated once:
         #   R_M = rho (u - u_n)/dt-like x' + grad p + theta RM_space(x) + (1 - theta) RM_space(x_n)
         # c = (c_time, c_grad_p, c_new, c_old) weighs its parts: in the algebraic PSPG rows it enters whole; in the
@@ -1443,12 +1514,16 @@ class FlowTerm:
 
     def _mesh_velocity_at_gauss(self):
 
-        """The mesh velocity w at the Gauss points (nel, ngp, dim), None if the mesh is not moving (no ALE)."""
+        """The velocity of the frame of reference of the convection at the Gauss points (nel, ngp, dim): the mesh velocity w of ALE plus
+        Omega x (x - c) in the rotating zones. None if neither."""
 
-        if self.mesh_velocity is None:
-            return None
-        disc = self.system.disc
-        return np.matmul(disc.N, self.mesh_velocity[disc.conn])
+        w = None
+        if self.mesh_velocity is not None:
+            disc = self.system.disc
+            w = np.matmul(disc.N, self.mesh_velocity[disc.conn])
+        if self.frame_velocity is not None:
+            w = self.frame_velocity if w is None else w + self.frame_velocity
+        return w
 
     def _stress_tangent(self, dsig, dsigF, ru, rF):
 
@@ -1558,5 +1633,7 @@ class FlowTerm:
             w_mesh = self._mesh_velocity_at_gauss()
             u_c = u if w_mesh is None else u - w_mesh
             value = value + ops.at_gauss(disc, self.rho)[..., None] * np.einsum('egb,egab->ega', u_c, G)
+        if self.coriolis is not None:
+            value = value + np.einsum('egac,egc->ega', self.coriolis, u)
 
         return value

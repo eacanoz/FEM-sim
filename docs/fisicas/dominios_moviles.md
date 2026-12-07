@@ -4,6 +4,8 @@ Tornillos de extrusora, rotores de mezclador interno y rodetes de tanque giran v
 la malla se queda fija (la del barril o del tanque) y la pieza se mueve sobre ella como una región donde el fluido está obligado a moverse
 con el sólido. Plan y fases siguientes: `docs/PLAN_DOMINIOS_MOVILES.md`.
 
+Con inercia y un tanque o una carcasa redondos, el marco que gira con la pieza da el régimen permanente en un solo estacionario: `docs/fisicas/marco_rotatorio.md` (`ff.addRotatingFrame`, D5). Allí una pieza de este documento puede quedar en reposo en el marco (`frame.body`).
+
 ## 1. Formulación
 
 La pieza ocupa `χ(x,t) = 1` (0 fuera) y su velocidad es la de un sólido rígido, `u_s = V + ω × (x − c(t))`. La ecuación de cantidad de
