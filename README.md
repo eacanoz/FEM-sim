@@ -406,7 +406,7 @@ Source/
     MassTransfer.py            mt: especies, reacciones acopladas, BC en nodos y aristas
     Darcy.py                   darcy: flujo en medios porosos (presión) y velocidad de Darcy
     FluidFlow.py               ff: flujo incompresible (Stokes y Navier–Stokes, no newtoniano, calentamiento viscoso) con PSPG/SUPG/LSIC
-    Rheology.py                leyes de viscosidad μ(γ̇, T): potencia, Carreau–Yasuda, Cross, Cross–WLF, Bingham, Herschel–Bulkley, Arrhenius
+    Rheology.py                leyes de viscosidad μ(γ̇, T): potencia, Carreau–Yasuda, Cross, Cross–WLF, Bingham, Herschel–Bulkley, Arrhenius, WLF (Carreau-WLF de Cadmould)
     Turbulence.py              sa: Spalart–Allmaras (SA-neg), distancia a la pared, viscosidad turbulenta
   Post_processing/
     Result.py                  vista uniforme de la solución (campos, pasos, magnitud, rangos) y campos derivados de la velocidad

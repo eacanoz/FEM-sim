@@ -17,8 +17,8 @@
 #      "kinetics": {"model": "NakamuraHoffman", "ln_inv_t_half0": ..., "Kg": ..., "U_star": ..., "T_inf": ..., "Tm0": ..., "n": 3.0}}
 #
 # "model" is the name of the class in Source/Physics (Rheology: Newtonian, PowerLaw, CarreauYasuda, Cross, CrossWLF, Bingham,
-# HerschelBulkley, Arrhenius, Exponential; TaitPVT; Crystallization: NakamuraHoffman) and the other keys are its arguments.
-# Arrhenius and Exponential take a nested viscosity law under "law". The library is Source/data/materials plus the folders
+# HerschelBulkley, Arrhenius, WLF, Exponential; TaitPVT; Crystallization: NakamuraHoffman) and the other keys are its arguments.
+# Arrhenius, WLF and Exponential take a nested viscosity law under "law". The library is Source/data/materials plus the folders
 # of the environment variable FEMSIM_MATERIALS (separated by os.pathsep), which take precedence.
 
 import json
@@ -31,11 +31,11 @@ ENV_VARIABLE = 'FEMSIM_MATERIALS'
 _SECTIONS = {
     'viscosity': ('viscosity_law', {name: ('Source.Physics.Rheology', name) for name in
                                     ('Newtonian', 'PowerLaw', 'CarreauYasuda', 'Cross', 'CrossWLF', 'Bingham', 'HerschelBulkley',
-                                     'Arrhenius', 'Exponential')}),
+                                     'Arrhenius', 'WLF', 'Exponential')}),
     'pvt': ('pvt', {'TaitPVT': ('Source.Physics.Rheology', 'TaitPVT')}),
     'kinetics': ('kinetics', {'NakamuraHoffman': ('Source.Physics.Crystallization', 'NakamuraHoffman')}),
 }
-_NESTED_LAW = ('Arrhenius', 'Exponential')           # their argument "law" is itself a viscosity section
+_NESTED_LAW = ('Arrhenius', 'WLF', 'Exponential')         # their argument "law" is itself a viscosity section
 
 
 def _build(section, spec, where):

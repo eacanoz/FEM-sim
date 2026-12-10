@@ -258,6 +258,34 @@ class Arrhenius(ViscosityLaw):
         return aT * self.law(aT ** 2 * gamma2, T)
 
 
+class WLF(ViscosityLaw):
+
+    """Time-temperature superposition with the WLF shift of any law, given at the temperature T_ref [°C]:
+
+        mu(gamma_dot, T) = a_T mu_ref(a_T gamma_dot)
+        log10 a_T = C1 (T_ref - Ts) / (C2 + T_ref - Ts) - C1 (T - Ts) / (C2 + T - Ts)
+
+    Ts [°C] is the standard temperature of the material, C1 = 8.86 and C2 = 101.6 K the universal constants about it. This is the
+    Carreau-WLF law of Cadmould, P1 a_T / (1 + a_T P2 gamma_dot)^P3, with T_ref = T0:
+
+        WLF(CarreauYasuda(mu0=P1, lam=P2, n=1 - P3, a=1), Ts=Ts, T_ref=T0)
+
+    Valid above Ts - C2."""
+
+    uses_temperature = True
+
+    def __init__(self, law, Ts, T_ref, C1=8.86, C2=101.6):
+        self.law, self.Ts, self.T_ref, self.C1, self.C2 = law, float(Ts), float(T_ref), float(C1), float(C2)
+
+    def shift(self, T):
+        d, d_ref = T - self.Ts, self.T_ref - self.Ts
+        return 10.0 ** (self.C1 * (d_ref / (self.C2 + d_ref) - d / (self.C2 + d)))
+
+    def __call__(self, gamma2, T):
+        aT = self.shift(T)
+        return aT * self.law(aT ** 2 * gamma2, T)
+
+
 def wlf_shift(C1, C2, T_ref):
 
     """a_T(T) = 10^(-C1 (T - T_ref) / (C2 + T - T_ref)), T and T_ref in °C, C2 in K: for ve.setTemperatureShift (Fitting.fit_wlf

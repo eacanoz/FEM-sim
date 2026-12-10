@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "femsim-server",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "femsim.server", "--workspace", "C:/Users/ALEJAN~1/AppData/Local/Temp/claude/035f24b477bd3849/a36bfaca-5630-4fe9-9dd8-a7ff8602d85f/scratchpad/ws-gui"],
+      "port": 8765
+    }
+  ]
+}
