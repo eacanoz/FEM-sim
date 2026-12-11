@@ -25,13 +25,14 @@ femsim-desktop = "femsim.desktop:main"
 
 [project.optional-dependencies]
 amg = ["pyamg>=5.0"]
+fast = ["numba>=0.61"]
 mesh = ["gmsh>=4.12"]
 view = ["pyvista>=0.43"]
 video = ["imageio>=2.30", "imageio-ffmpeg>=0.4"]
 server = ["fastapi>=0.115", "uvicorn>=0.30", "httpx>=0.27"]
 desktop = ["fastapi>=0.115", "uvicorn>=0.30", "pywebview>=5.3"]
 package = ["pyinstaller>=6.10"]
-all = ["pyamg>=5.0", "gmsh>=4.12", "pyvista>=0.43", "imageio>=2.30", "imageio-ffmpeg>=0.4"]
+all = ["pyamg>=5.0", "numba>=0.61", "gmsh>=4.12", "pyvista>=0.43", "imageio>=2.30", "imageio-ffmpeg>=0.4"]
 
 [tool.setuptools.packages.find]
 include = ["Source*", "femsim*"]

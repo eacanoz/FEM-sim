@@ -65,15 +65,16 @@ import numpy as np
 import scipy.sparse as sp
 import scipy.sparse.linalg as spla
 
+from Source.Physics import SweepKernel
 from Source.Simulation.Discretization import Discretization
 from Source.Physics.Physics import KELVIN_OFFSET
 import Source.Simulation.Operators as ops
 
 
-def _scatter(disc, Ke):
+def _pattern(disc):
 
-    """Assembles element matrices Ke (nel, nn, nn) into a CSR (n, n). The pattern and where each element entry lands in it are built once
-    per discretization; then the assembly is a bincount into the data (the matrix keeps explicit zeros of the pattern)."""
+    """(indptr, indices, slot, nnz, n) of the CSR of the element matrices, and where each element entry lands in its data; built once per
+    discretization."""
 
     pattern = getattr(disc, '_hele_shaw_pattern', None)
     if pattern is None:
@@ -91,9 +92,54 @@ def _scatter(disc, Ke):
         slot[order] = np.searchsorted(unique_keys, sorted_keys)
         pattern = (A.indptr.copy(), A.indices.copy(), slot, len(unique_keys), n)
         disc._hele_shaw_pattern = pattern
-    indptr, indices, slot, nnz, n = pattern
+    return pattern
+
+
+def _scatter(disc, Ke):
+
+    """Assembles element matrices Ke (nel, nn, nn) into a CSR (n, n) on the pattern of _pattern: a bincount into the data (the matrix
+    keeps explicit zeros of the pattern)."""
+
+    indptr, indices, slot, nnz, n = _pattern(disc)
     data = np.bincount(slot, weights=np.ascontiguousarray(Ke, dtype=float).ravel(), minlength=nnz)
     return sp.csr_matrix((data, indices.copy(), indptr.copy()), shape=(n, n))      # copies: eliminate_zeros works in place
+
+
+def _layer_matrix(disc, data):
+
+    """The (n nc, n nc) matrix of the cells, unknowns ordered layer by layer (k n + i), from data (nel, nn, nn, nc): one element matrix
+    per layer, no coupling between layers. Only the positive part of each assembled entry off the diagonal is kept."""
+
+    indptr, indices, slot, nnz, n = _pattern(disc)
+    nc = data.shape[-1]
+    cache = getattr(disc, '_hele_shaw_layers', None)
+    if cache is None or cache[0] != nc:
+        layers = np.arange(nc)
+        into = (slot[:, None] + nnz * layers).ravel()
+        columns = (indices[None, :] + n * layers[:, None]).ravel()
+        starts = np.append((indptr[None, :-1] + nnz * layers[:, None]).ravel(), nnz * nc)
+        diagonal = columns == np.repeat(np.arange(n * nc), np.diff(starts))
+        cache = disc._hele_shaw_layers = (nc, into, columns, starts, diagonal)
+    _, into, columns, starts, diagonal = cache
+    values = np.maximum(np.bincount(into, weights=data.ravel(), minlength=nnz * nc), 0.0)
+    values[diagonal] = 0.0
+    M = sp.csr_matrix((values, columns.copy(), starts.copy()), shape=(n * nc, n * nc))
+    M.eliminate_zeros()
+    return M
+
+
+def _element_sums(disc, we, fe):
+
+    """sum_e we[e, i] fe[e, :] at each node i, (n, columns of fe): the incidence of elements on nodes, its pattern built once."""
+
+    cache = getattr(disc, '_hele_shaw_incidence', None)
+    if cache is None:
+        nel, nn = disc.conn.shape
+        order = np.argsort(disc.conn.ravel(), kind='stable')
+        starts = np.append(0, np.cumsum(np.bincount(disc.conn.ravel(), minlength=disc.n_nodes)))
+        cache = disc._hele_shaw_incidence = (order, order // nn, starts, (disc.n_nodes, nel))
+    order, elements, starts, shape = cache
+    return sp.csr_matrix((we.ravel()[order], elements, starts), shape=shape) @ fe
 
 
 def _scatter_vector(disc, fe, nodes):
@@ -237,25 +283,32 @@ def _thermal_kernel(law, edges, T_noflow, smooth=False):
     return jax.jit(kernel)
 
 
-def _convection_solve(A, rhs, rtol=1e-13):
+def _convection_solve(A, rhs, rtol=1e-13, order=None):
 
     """The implicit upwind convection of the cells, A x = rhs (one or more columns): A is diagonally dominant (an M-matrix, the diagonal
-    the content plus the inflow), so BiCGSTAB with the diagonal converges in a few iterations, several times faster than SuperLU (whose
-    fill-in grows with the front); SuperLU if it does not converge."""
+    the content plus the inflow). With the unknowns ordered along the flow (order) and numba, Gauss-Seidel sweeps converge in a few
+    passes; otherwise, or if they do not, BiCGSTAB with the diagonal, several times faster than SuperLU (whose fill-in grows with the
+    front); SuperLU if that does not converge either."""
 
     A = A.tocsr()
     d = A.diagonal()
-    # rows scaled by the diagonal: the residual is then in the units of the unknowns in every cell (a cell nearly empty of melt has a
-    # tiny row, which a tolerance on the unscaled residual leaves unresolved)
-    As = sp.diags(1.0 / d) @ A
+    As = None
     columns = rhs[:, None] if rhs.ndim == 1 else rhs
     out = np.empty_like(columns, dtype=float)
     for j in range(columns.shape[1]):
         b = columns[:, j]
-        bs = b / d
-        x, info = spla.bicgstab(As, bs, x0=bs, rtol=rtol, atol=0.0, maxiter=500)
-        if info != 0 or not np.all(np.isfinite(x)):
-            x = spla.spsolve(A.tocsc(), b)
+        x = None
+        if order is not None and SweepKernel.available:
+            x = SweepKernel.gauss_seidel(A, d, b, order, rtol)
+        if x is None or not np.all(np.isfinite(x)):
+            if As is None:
+                # rows scaled by the diagonal: the residual is then in the units of the unknowns in every cell (a cell nearly empty of
+                # melt has a tiny row, which a tolerance on the unscaled residual leaves unresolved)
+                As = sp.csr_matrix((A.data * np.repeat(1.0 / d, np.diff(A.indptr)), A.indices, A.indptr), shape=A.shape)
+            bs = b / d
+            x, info = spla.bicgstab(As, bs, x0=bs, rtol=rtol, atol=0.0, maxiter=500)
+            if info != 0 or not np.all(np.isfinite(x)):
+                x = spla.spsolve(A.tocsc(), b)
         out[:, j] = x
     return out[:, 0] if rhs.ndim == 1 else out
 
@@ -1002,21 +1055,13 @@ class HeleShawFilling:
         phi = phi * active[:, None]
         w = th['weights'] * active[:, None]                                                 # (nel, nn)
         wsum = _scatter_vector(disc, w, conn)
-        node_phi = np.zeros((n, nc))
-        np.add.at(node_phi, conn.ravel(), (w[:, :, None] * phi[:, None, :]).reshape(-1, nc))
+        node_phi = _element_sums(disc, w, phi)
         node_phi = np.where(wsum[:, None] > 0, node_phi / np.where(wsum > 0, wsum, 1.0)[:, None], dz)
         # flow from node j into node i through each element: K_ij (p_i - p_j)
         pe = self.p[conn]
         Wf = Ke * (pe[:, :, None] - pe[:, None, :])
         layer = np.arange(nc)
-        rows = (conn[:, :, None, None] + n * layer).repeat(conn.shape[1], axis=2)
-        cols = (conn[:, None, :, None] + n * layer).repeat(conn.shape[1], axis=1)
-        data = Wf[:, :, :, None] * phi[:, None, None, :]
-        M = sp.csr_matrix((data.ravel(), (rows.ravel(), cols.ravel())), shape=(n * nc, n * nc))
-        M.sum_duplicates()
-        M.data = np.maximum(M.data, 0.0)
-        M.setdiag(0.0)
-        M.eliminate_zeros()
+        M = _layer_matrix(disc, Wf[:, :, :, None] * phi[:, None, None, :])
         if transfer is not None and transfer.nnz:
             tr = transfer.tocoo()
             rows_t = (tr.row[None, :] + n * layer[:, None]).ravel()
@@ -1044,7 +1089,8 @@ class HeleShawFilling:
             r = (nodes[None, None, :] + n * layer[:, None, None]) + 0 * layer[None, :, None]
             c = (nodes[None, None, :] + n * layer[None, :, None]) + 0 * layer[:, None, None]
             v = take[:, nodes][:, None, :] * share[None, :, :]
-            mixer = [sp.csr_matrix((v.ravel(), (r.ravel(), c.ravel())), shape=(n * nc, n * nc))]
+            used = v != 0.0                                                                  # most cells give or take nothing
+            mixer = [sp.csr_matrix((v[used], (r[used], c[used])), shape=(n * nc, n * nc))]
         diag = content + inflow + take.ravel()
         old = self.T.T.ravel()
         idle = diag <= 0
@@ -1066,7 +1112,9 @@ class HeleShawFilling:
             for c in range(6):
                 old_c = self.A6[:, :, c].T.ravel()
                 columns.append(np.where(idle, old_c, content * old_c + gate * fibers['A_in'][c]))
-        solved = _convection_solve(A, np.column_stack(columns) if len(columns) > 1 else rhs)
+        downstream = np.argsort(-self.p, kind='stable')                              # node by node, the layers of each together
+        order = (downstream[:, None] + n * layer).ravel()
+        solved = _convection_solve(A, np.column_stack(columns) if len(columns) > 1 else rhs, order=order)
         solved = solved.reshape(n * nc, -1)
         self.T = solved[:, 0].reshape(nc, n).T.copy()
         col = 1
@@ -1113,9 +1161,7 @@ class HeleShawFilling:
             # the heat of each element goes to the melt it holds, sum_i w_ei f_i, so that it is all kept
             held = np.sum(w * self.fill_factor[conn], axis=1)
             scale = np.where(held > 0, w.sum(axis=1) / np.where(held > 0, held, 1.0), 0.0)
-            node_heat = np.zeros((n, nc))
-            np.add.at(node_heat, conn.ravel(), ((w * scale[:, None])[:, :, None] * heat[:, None, :]).reshape(-1, nc))
-            node_heat = node_heat / self.volume[:, None]
+            node_heat = _element_sums(disc, w * scale[:, None], heat) / self.volume[:, None]
             rhs += h * node_heat[melt]
         if compression is not None:
             rhs += h * compression[melt]
