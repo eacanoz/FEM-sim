@@ -244,6 +244,10 @@ El plan completo de fluidos está en [PLAN_FLUIDOS.md](PLAN_FLUIDOS.md).
   `FieldConvectionTerm` (`Physics.py`): convección monolítica por la velocidad calculada, con SUPG y bloques cruzados;
   `CoupledPhysics.setVelocity/setStabilization` omiten la parte de flujo (`computes_velocity = True`).
   `derived_fields` de `ff`: `shear_rate` y, con ley, `viscosity`.
+- **Leyes con gradientes compiladas (2026-12-10):** `GradientLawTerm` reúne valores y gradientes y contrae las derivadas de la ley con
+  la base por nodo `φ = (N, ∂N/∂x)` en `Simulation/LawKernel.py` (jax, una función por par de números de componentes); la base densa
+  `W` (`value_gradient_basis`) queda como referencia con `GradientLawTerm.compiled = False`. Un término que herede de
+  `GradientLawTerm` no necesita nada más; uno que la contenga (el compresible) le pasa sus datos de Gauss como antes.
 - **Residuo y tangente compilados (2026-11-14):** `FlowTerm.contribution` delega en `Physics/FlowKernel.py`
   (`CompiledFlowResidual`): el residuo local con `jax.numpy`, compilado por configuración, y la tangente como su derivada
   automática por elemento; `V @ x`, `Q @ σ` y el nivel anterior entran como datos y su parte de la tangente se ensambla con

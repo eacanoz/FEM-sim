@@ -154,7 +154,12 @@ class GradientLawTerm:
     Examples: nonlinear diffusion F = k(u, |grad u|) grad u (p-Laplacian, power-law fluid), convection
     s = c v . grad(u) with v another field, viscous stress F = 2 mu(gamma_dot) eps(u). The tangent comes from the
     law's automatic derivatives with respect to every value and gradient, so it couples outputs and inputs.
+
+    compiled: the contractions with the basis use its structure (N and grad N per node, Source/Simulation/LawKernel.py) and are
+    compiled with jax; False keeps the dense basis W below, their reference.
     """
+
+    compiled = True
 
     def __init__(self, system, law, inputs, outputs, sign=1.0, gauss_inputs=None):
         self.system = system
@@ -193,8 +198,15 @@ class GradientLawTerm:
         outputs, n_out = self._slices(self.outputs)
 
         fields = layout.split(x)
-        U = np.concatenate([np.einsum('egjck,ejc->egk', self._W(nc), fields[name][disc.conn].reshape(nel, nne, nc))
-                            for name, nc, _ in inputs], axis=-1)
+        if self.compiled:
+            from Source.Simulation import LawKernel
+            if getattr(self, '_phi', None) is None:
+                self._phi = LawKernel.node_basis(disc)
+            U = np.concatenate([LawKernel.gather(self._phi, np.asarray(fields[name], dtype=float)[disc.conn].reshape(nel, nne, nc))
+                                for name, nc, _ in inputs], axis=-1)
+        else:
+            U = np.concatenate([np.einsum('egjck,ejc->egk', self._W(nc), fields[name][disc.conn].reshape(nel, nne, nc))
+                                for name, nc, _ in inputs], axis=-1)
         if self.gauss_inputs is not None:
             U = np.concatenate([U, self.gauss_inputs], axis=-1)
         n_law = U.shape[-1]
@@ -211,6 +223,9 @@ class GradientLawTerm:
         values = values.reshape(nel, ngp, n_out)
 
         R = np.zeros(layout.ndof)
+
+        if self.compiled:
+            return self._compiled_assembly(LawKernel, x, values, None if not tangent else derivatives, inputs, outputs, n_in)
 
         if not tangent:
             for out, nc_o, so in outputs:
@@ -233,6 +248,36 @@ class GradientLawTerm:
                                            self._W(nc_i), optimize=True)
                 J = J + layout.scatter_matrix(Ke.reshape(nel, nne * nc_o, nne * nc_i), rows,
                                               layout.element_dofs(disc.conn, inp))
+
+        return R, J
+
+    def _compiled_assembly(self, kernel, x, values, derivatives, inputs, outputs, n_in):
+
+        """R and J (None without derivatives) from the law's values and derivatives, with the contractions of LawKernel."""
+
+        disc, layout = self.system.disc, self.system.layout
+        nel, ngp, nne, _ = disc.B.shape
+        w = disc.detJw
+
+        R = np.zeros(layout.ndof)
+        for out, nc_o, so in outputs:
+            Re = kernel.residual(w, self._phi, values[..., so], self.sign)
+            R += np.bincount(layout.element_dofs(disc.conn, out).ravel(), weights=Re.ravel(), minlength=layout.ndof)
+
+        if derivatives is None:
+            return R, None
+
+        n_law = derivatives.shape[-1]
+        derivatives = derivatives.reshape(nel, ngp, -1, n_law)[..., :n_in]
+        J = sp.csr_matrix((layout.ndof, layout.ndof))
+        for out, nc_o, so in outputs:
+            rows = layout.element_dofs(disc.conn, out)
+            for inp, nc_i, si in inputs:
+                D = derivatives[..., so, si]
+                if not np.any(D):
+                    continue
+                Ke = kernel.tangent(w, self._phi, np.ascontiguousarray(D), nc_o, nc_i, self.sign)
+                J = J + layout.scatter_matrix(Ke, rows, layout.element_dofs(disc.conn, inp))
 
         return R, J
 

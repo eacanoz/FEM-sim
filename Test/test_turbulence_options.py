@@ -248,7 +248,11 @@ def heated_channel(model_class, re_tau, ny, beta, Pr, Pr_t=0.85, with_species=Fa
     for name in model.physics.turbulence.var:
         if name != 'wall_distance':
             turbulence.var[name].updateField(flow.sol[name])
-    configure(model, model_class)
+    # Pseudo-transient for every model: from T = 0, Newton with line search crawled at the smallest step for ~80 iterations at
+    # Re_tau = 395 and escaped only by round-off (106 iterations; 200 without converging after a change of round-off in the
+    # tangent, 2026-12-10). The march gives the same T+ in 24 iterations, in half the time.
+    model.solverConfiguration(Study=StudyType.steady_state, Type=ProblemType.nonlinear, Method=SolverType.direct,
+                              Solver=DirectSolvers.PARDISO, globalization='pseudo-transient')
     model.solve()
 
     column2, xy2 = centre_column(mesh2)

@@ -201,14 +201,52 @@ refinamiento defectuoso de `641ad6b`).
 
 - De paso: las siete suites de la fase E no estaban en `run_tests.py` (corría 50 de 57); registradas.
 
+**Revisión del 2026-12-10 (65 commits de otras sesiones desde B.3):** los núcleos siguen consistentes. ALE (malla móvil) se añadió en
+las dos rutas y `Test/test_ale.py` las compara. **Los cuerpos móviles (`addMovingBody`) y el marco rotatorio (`addRotatingFrame`)
+no están en el núcleo:** con ellos `FlowTerm` usa la ruta numpy (`compiled and not self.bodies and self.coriolis is None`). En la
+paleta 3D en un tanque sin deflectores (MRF, 20 mil nodos) esa ruta son 12 de 39 s y PARDISO 20.6 s. Los cinco casos de
+referencia no retroceden (18.9, 18.3, 15.2, 25.1 y 21.6 s).
+
+**Hecho el 2026-12-10 (B.4, contracciones estructuradas de `GradientLawTerm`):** `Source/Simulation/LawKernel.py`.
+
+- `GradientLawTerm` (la conformación viscoelástica, Spalart–Allmaras, k-ω SST, el flujo compresible, Darcy y las leyes de usuario)
+  contraía las derivadas de la ley con una base densa `W` (nel, ngp, nne, nc, nc (1 + dim)) cuyos términos fuera de la diagonal de
+  componentes son cero: con nc componentes hacía nc veces el trabajo necesario. En el cilindro viscoelástico esa contracción eran
+  7.6 de 22 s. Ahora la base por nodo es `φ = (N, ∂N/∂x)` y la contracción, compilada con jax por par de números de componentes,
+  es `K_jakc = Σ_g w Σ_pq φ_jp D_ap,cq φ_kq`. Ensamblaje del residuo con `bincount`.
+- `GradientLawTerm.compiled = False` deja la base densa, la referencia. `Test/test_law_kernel.py` (6 pruebas): residuo, residuo sin
+  tangente y tangente iguales a 1e-12 en una ley genérica de un vector y un escalar (2D y 3D), la conformación (Q9, T6, PTT con
+  DEVSS-G y dos modos, no isoterma axisimétrica, hex27 y tet10), SA y SST (Q4 y T6) y el compresible (plano y axisimétrico),
+  estacionario y en un paso de tiempo; y un canal de Giesekus resuelto por las dos rutas (misma solución).
+- Medido dos veces por ruta, el mismo día:
+
+| Caso | Base densa | Estructurada |
+|---|---|---|
+| Contracción plana viscoelástica (`test_plane_contraction`) | 17.1–18.4 s | 14.8–15.1 s |
+| Cilindro viscoelástico en canal (`test_cylinder_in_a_channel`) | 21.6–22.0 s | 16.4–17.0 s |
+| Conducto 3D viscoelástico (`test_duct_oldroyd_b_...`) | 98–100 s | 62–64 s |
+| Canal turbulento SA (`test_turbulent_channel`, malla pequeña) | 5.7–6.0 s | 6.1–7.0 s |
+
+- En mallas pequeñas la compilación de cada par (nc_o, nc_i) cuesta más de lo que ahorra (unas décimas de segundo; el canal SA).
+- **Una prueba frágil destapada:** `test_heated_channel_against_kader_with_sa` (bloque 5 de limitaciones) resolvía la etapa de calor
+  con Newton desde T = 0; a Re_τ = 395 se arrastraba con el paso mínimo unas 80 iteraciones y salía por el redondeo (106 en total).
+  Con el redondeo de la tangente estructurada no salía en 200. El flujo de la primera etapa es idéntico por las dos rutas (1e-13) y
+  con la marcha pseudo-transitoria las dos dan la misma T⁺ (16.177651) en 24 iteraciones, en la mitad de tiempo: la prueba usa
+  ahora esa marcha.
+- **Probado y descartado:** evaluar la ley y su derivada en una sola función o con `jacrev`. La ley de la conformación compilada
+  tarda 0.04 s con 7 833 puntos; lo que el perfil atribuía a la ley (0.12 s por llamada) es la compilación de la primera llamada
+  y la copia del jacobiano (34 MB). `jacrev` ahorra 0.01 s por llamada: no compensa el riesgo de cambiar el redondeo de todas
+  las leyes.
+
 **Pendiente de la fase B:**
 
-1. Lo que queda en la rendija Q4 (21.8 s): PARDISO 8 s (de ellos 2.2 s son el análisis completo con que se comprueba una vez
+1. Cuerpos móviles y marco rotatorio en el núcleo del flujo (Coriolis y la penalización de los cuerpos: locales; la velocidad del
+   marco ya entra como la de la malla). Ahorraría parte de los 12 s del caso del tanque 3D.
+2. Lo que queda en la rendija Q4 (21.8 s): PARDISO 8 s (de ellos 2.2 s son el análisis completo con que se comprueba una vez
    el análisis reutilizado), los productos no locales 2 s, sumas y conversiones de matrices dispersas ~2.5 s (ensamblaje de
    patrón fijo), el resto núcleos y Python.
-2. `GradientLawTerm` (turbulencia) y `ConformationTerm` (viscoelástico), todavía en numpy.
 3. Reunir y dispersar dentro del núcleo (índices fijos) para quitar las copias entre numpy y JAX.
-4. Retirar las derivadas a mano de `FlowTerm` y `FieldConvectionTerm` cuando la ruta compilada lleve un tiempo en uso.
+4. Retirar las derivadas a mano de `FlowTerm`, `FieldConvectionTerm` y la base densa de `GradientLawTerm` cuando la ruta compilada lleve un tiempo en uso.
 
 ## Fase C: GPU (RTX 4060, 8 GB)
 
@@ -448,6 +486,8 @@ medido. La fase 1 de inyección (geometría desde CAD) puede ir en paralelo: no 
 
 ## Avance
 
+- **2026-12-10:** revisión de los 65 commits de otras sesiones; fase B.4, contracciones estructuradas de `GradientLawTerm` (viscoelástico
+  −15 a −37 %).
 - **2026-11-16:** fase B.3, convección de campos compilada y productos dispersos en hilos (rendijas con calor −11 a −14 %).
 - **2026-11-16:** fase E.9 (medición del coste de la malla de objetos y caché de `coords`/`conn`).
 - **2026-11-16:** fase E.8 (informe HTML y visor pyvista opcional).

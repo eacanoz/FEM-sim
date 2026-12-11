@@ -776,6 +776,12 @@ Lo que sigue pendiente:
   primera solución de cada factorización y lo omite en las siguientes si no cambia la solución (`refine_on_demand`). **Defecto
   corregido:** entre los commits `641ad6b` y `6a9de71` ese refinamiento se hacía fuera de PARDISO y no reparaba las soluciones
   de los puntos de silla de Taylor–Hood.
+- **Contracciones estructuradas de `GradientLawTerm` (2026-12-10, fase B.4):** la conformación viscoelástica, la turbulencia, el
+  compresible y las leyes de usuario contraen las derivadas de su ley con la base por nodo (N, ∂N/∂x) en un núcleo compilado
+  (`Source/Simulation/LawKernel.py`) en lugar de la base densa `W`, que hacía nc veces el trabajo. `GradientLawTerm.compiled = False`
+  deja la base densa. Cilindro viscoelástico 22 → 17 s, contracción plana 18 → 15 s, conducto 3D viscoelástico 99 → 63 s; en mallas
+  pequeñas (canal SA) la compilación cuesta unas décimas de segundo más. `Test/test_law_kernel.py` (6 pruebas, 1e-12). Los cuerpos
+  móviles y el marco rotatorio usan todavía la ruta numpy del flujo.
 - **Convección de campos compilada y productos dispersos en hilos (2026-11-16, fase B.3):** `FieldConvectionTerm` (calor, especies
   y turbulencia convectados) delega en `Source/Physics/FieldKernel.py`, residuo con `jax.numpy` y tangente por derivada
   automática (`FieldConvectionTerm.compiled = False` deja numpy); los productos no locales de la tangente del flujo usan

@@ -105,6 +105,7 @@ SUITES = [
     "Test/test_membrane3d.py",
     "Test/test_wall_warpage.py",
     "Test/test_flow_kernel.py",
+    "Test/test_law_kernel.py",
     "Test/test_interface.py",
     "Test/test_monitoring.py",
     "Test/test_material_files.py",
